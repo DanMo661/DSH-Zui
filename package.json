@@ -1,7 +1,7 @@
 {
   "name": "dsh-pulse",
   "version": "0.5.0",
-  "description": "DSH-Zui · ZCode 风格的 DSH 界面增强：模型选择双栏面板 + 思考强度滑杆（ZCode 开源移植）+ 权限模式配色 + 会出会退的状态胶囊（子智能体活跃中 → 回合总结）+ 子智能体实时卡片。 A ZCode-style UI pack for DSH: two-pane model picker with the thought-effort slider, ZCode-colored permission modes, an animated status capsule row (live agents to turn summary), and live subagent cards.",
+  "description": "DSH-Zui · ZCode 风格的 DSH 界面增强：模型选择双栏面板 + 思考强度滑杆（ZCode 开源移植）+ 权限模式配色 + 会出会退的状态胶囊（子智能体活跃中 → 回合总结）+ 子智能体实时卡片 + 命令目录。 A ZCode-style UI pack for DSH: two-pane model picker with the thought-effort slider, colored permission modes, an animated status capsule row (live subagents to turn summary), live subagent cards and a command directory.",
   "keywords": [
     "dsh",
     "dsh-plugin",

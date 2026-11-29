@@ -26,8 +26,8 @@
 
 **模型选择双栏面板**的结构（provider 列 + 模型列 + 底部档位区）参考 `ComposerModelMenu`。
 
-**模型切换 Toast** 的文案（「已从 X 切换至 Y」/ `Switched from X to Y`）、顶部居中与 3 秒自动消失
-来自 `docs/ui/model-switch-toast.md`；动效为本插件自实现。
+**模型切换 Toast** 的文案（「已从 X 切换至 Y」/ `Switched from X to Y`）与顶部居中来自
+`docs/ui/model-switch-toast.md`；3 秒自动消失与出场动效为本插件自实现。
 
 **瓦片脸**（`Face` 组件 + `startFaceMotion` + `.dsc-face-*` 样式）移植自 `WorkflowAgentFace` 与
 `workflow-face-motion.ts`：圆角方块 + 两只眼、五套眼睛轮廓（dots / pill / happy / focused / confused）、

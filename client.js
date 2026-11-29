@@ -135,7 +135,6 @@
       'trigger.subagent.error': '子智能体任务失败',
       'trigger.subagent.maxTokens': '子智能体任务超出长度上限',
       'trigger.subagent.refusal': '子智能体拒绝了任务',
-      'trigger.subagent.unknown': '子任务状态更新',
       'trigger.schedule': '定时任务触发',
       'trigger.job': '后台任务唤醒',
       'trigger.plugin': '插件唤醒',
@@ -221,7 +220,6 @@
       'trigger.subagent.error': 'Subagent task failed',
       'trigger.subagent.maxTokens': 'Subagent task ran out of tokens',
       'trigger.subagent.refusal': 'Subagent declined the task',
-      'trigger.subagent.unknown': 'Subtask status update',
       'trigger.schedule': 'Scheduled task fired',
       'trigger.job': 'Background job woke the session',
       'trigger.plugin': 'Plugin woke the session',
@@ -268,18 +266,16 @@
     '.dsc-stack-slot>.dsc-face{position:absolute;left:0;top:0}',
     // ---- 瓦片脸动作（ZCode .wf-face 原样移植，只换前缀）----
     // 机身永远静止，动作只作用于眼睛：.dsc-face-eyes 负责左右巡视（360ms 过渡），
-    // .dsc-face-bounce 负责跳 / 浮 / 抖，.dsc-face-lids 负责眨眼与换表情（纵向压扁），
-    // .dsc-face-closed 在闭眼那一瞬画横胶囊，避免圆角被压成细线。
+    // .dsc-face-lids 负责眨眼与换表情（纵向压扁），.dsc-face-closed 在闭眼那一瞬画横胶囊，
+    // 避免圆角被压成细线。（ZCode 另有完成态的跳、失败态的浮 / 抖；DSH 没有对应的事实，未移植。）
     // 表情由 data-expression 决定：同一组里五套眼睛只显示匹配的那一套。
     '.dsc-face{--dsc-face-eye:rgba(255,255,255,.94);--dsc-face-ring:var(--dsw-specific-menu);--dsc-face-x:0px;--dsc-face-y:0px;display:block;flex:none;overflow:visible}',
     '.dsc-face-eyes{transform:translate(var(--dsc-face-x),var(--dsc-face-y));transition:transform 360ms ease-in-out}',
-    '.dsc-face-bounce{transform-origin:10px 10px}',
     '.dsc-face-lids{transform-box:fill-box;transform-origin:center}',
     '.dsc-face [data-eye-expression]{display:none}',
     '.dsc-face[data-expression=dots] [data-eye-expression=dots],.dsc-face[data-expression=pill] [data-eye-expression=pill],.dsc-face[data-expression=happy] [data-eye-expression=happy],.dsc-face[data-expression=focused] [data-eye-expression=focused],.dsc-face[data-expression=confused] [data-eye-expression=confused]{display:inline}',
     '.dsc-face[data-motion=blink] .dsc-face-lids{animation:dsc-face-blink var(--dsc-face-blink-time,230ms) ease-in-out var(--dsc-face-blinks,2)}',
     '.dsc-face[data-motion=morph] .dsc-face-lids{animation:dsc-face-morph 180ms ease-in-out}',
-    '.dsc-face[data-motion=hop] .dsc-face-bounce{animation:dsc-face-hop 240ms ease-in-out var(--dsc-face-hops,2)}',
     '.dsc-face-closed{opacity:0}',
     '.dsc-face[data-motion=blink] .dsc-face-closed{animation:dsc-face-closed-blink var(--dsc-face-blink-time,230ms) ease-in-out var(--dsc-face-blinks,2)}',
     '.dsc-face[data-motion=morph] .dsc-face-closed{animation:dsc-face-closed-morph 180ms ease-in-out}',
@@ -287,18 +283,13 @@
     '@keyframes dsc-face-closed-blink{0%,70%,100%{opacity:0}35%{opacity:1}}',
     '@keyframes dsc-face-morph{0%,100%{transform:scaleY(1);opacity:1}40%,50%{transform:scaleY(.333333);opacity:0}}',
     '@keyframes dsc-face-closed-morph{0%,100%{opacity:0}40%,50%{opacity:1}}',
-    '.dsc-face[data-motion=float] .dsc-face-bounce{animation:dsc-face-float 600ms ease-in-out var(--dsc-face-floats,1)}',
-    '.dsc-face[data-motion=shake] .dsc-face-bounce{animation:dsc-face-shake 90ms linear var(--dsc-face-shakes,3)}',
-    '@keyframes dsc-face-float{0%,100%{transform:translateY(0)}30%{transform:translateY(-.5px)}70%{transform:translateY(.5px)}}',
-    '@keyframes dsc-face-shake{0%,100%{transform:translate(0,0)}25%{transform:translate(-.9px,-.35px)}75%{transform:translate(.9px,.35px)}}',
     '.dsc-face[data-motion=dots-wave] [data-eye-expression=dots] circle{animation:dsc-face-dot-float 500ms ease-in-out both}',
     '.dsc-face[data-motion=dots-wave] [data-eye-expression=dots] circle:nth-child(2){animation-delay:200ms}',
     '.dsc-face[data-motion=dots-wave] [data-eye-expression=dots] circle:nth-child(3){animation-delay:400ms}',
     '@keyframes dsc-face-dot-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}',
-    '@keyframes dsc-face-hop{0%,100%{transform:translateY(0)}35%{transform:translateY(-1px)}70%{transform:translateY(.7px)}}',
     // 等待中（还没跑过）的脸压暗一点，和正在跑的区分开。
     '.dsc-face[data-state=idle]{opacity:.82}',
-    '@media (prefers-reduced-motion:reduce){.dsc-face [data-eye-expression=dots] circle,.dsc-face-body,.dsc-face-lids,.dsc-face-closed,.dsc-face-eyes,.dsc-face-bounce{animation:none;transition:none}}',
+    '@media (prefers-reduced-motion:reduce){.dsc-face [data-eye-expression=dots] circle,.dsc-face-body,.dsc-face-lids,.dsc-face-closed,.dsc-face-eyes{animation:none;transition:none}}',
     // ---- 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition），left/top 走内联样式 ----
     '.dsc-popover{z-index:1100;box-sizing:border-box;position:fixed;width:fit-content;min-width:min(280px,100vw - 24px);max-width:min(340px,100vw - 24px);max-height:min(60dvh,calc(100dvh - 128px));overflow:hidden auto;padding:6px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
     // 面板打开时接手焦点（键盘可达），它自己不画焦点环——焦点环留给面板里的条目。
@@ -630,17 +621,24 @@
       /** 工具调用结算后，它的任务行再过多久还没结，就不算那次调用的了（见 isForegroundJob）。 */
       const FOREGROUND_GRACE_MS = 5000;
 
+      /** 容忍任务登记时刻与工具调用事件时刻之间的毫秒级偏差。 */
+      const CALL_SKEW_MS = 1000;
+
       /**
        * 这条在跑的任务是不是某次前台 shell 调用留下的。宿主把前台调用也登记成任务（label = 命令），
-       * 工具调用结算后任务行还要再过一小会儿才结——所以除了还开着的调用，也对「刚结算不久」的调用：
-       * 结算时刻不能早于任务的开始时刻（同一命令之后另起的后台任务开始得更晚，不算）。
-       * 结算超过 FOREGROUND_GRACE_MS 还在跑的，是超时后被提升为后台的同一个任务，照常算活动。
+       * `calls` 是命令全文 → 出处调用（`open`：还开着 / 否则 `time` 为结算时刻）。
+       * - 还开着的调用：只认「不早于它起跑」的任务。同一命令更早另起的后台任务（开始得更早）
+       *   不是它留下的，照常算活动；
+       * - 已结算的调用：工具调用结算后任务行还要再过一小会儿才结——只认「结算不久」且
+       *   「结算时刻不早于任务开始时刻」的任务。结算超过宽限期还在跑的，是超时后被提升为后台的
+       *   同一个任务，或之后另起的同命令后台任务，照常算活动。
        */
       function isForegroundJob(job, calls, now) {
-        const at = calls.get(normalizeText(job.label));
-        if (at === undefined) return false;
-        if (at === Infinity) return true;
-        return now - at < FOREGROUND_GRACE_MS && (typeof job.startedAt !== 'number' || at >= job.startedAt - 1000);
+        const call = calls.get(normalizeText(job.label));
+        if (call === undefined) return false;
+        if (call.open) return typeof call.time !== 'number' || typeof job.startedAt !== 'number' || job.startedAt >= call.time - CALL_SKEW_MS;
+        if (typeof call.time !== 'number') return false;
+        return now - call.time < FOREGROUND_GRACE_MS && (typeof job.startedAt !== 'number' || call.time >= job.startedAt - CALL_SKEW_MS);
       }
 
       /**
@@ -649,10 +647,10 @@
        * 是超时被提升为后台的同一个任务，算活动。
        */
       function isSettledForegroundJob(job, calls) {
-        const at = calls.get(normalizeText(job.label));
-        if (at === undefined || at === Infinity) return false;
-        if (typeof job.finishedAt === 'number' && job.finishedAt - at >= FOREGROUND_GRACE_MS) return false;
-        return typeof job.startedAt !== 'number' || at >= job.startedAt - 1000;
+        const call = calls.get(normalizeText(job.label));
+        if (call === undefined || call.open || typeof call.time !== 'number') return false;
+        if (typeof job.finishedAt === 'number' && job.finishedAt - call.time >= FOREGROUND_GRACE_MS) return false;
+        return typeof job.startedAt !== 'number' || call.time >= job.startedAt - CALL_SKEW_MS;
       }
 
       /** 胶囊里的头像名额：先给运行中，其次已完成，再按创建时间新→旧；展示时已完成的在左。 */
@@ -919,8 +917,9 @@
         }
         const command = detail.replace(/\s+/g, ' ').trim();
         // command 保留全文：任务名册里前台 shell 调用的任务 label 就是这条命令，用来把它从活动里剔除。
-        // time：根工具调用结算的时刻，用来判断一条还在跑的任务是不是那次调用留下的（见 isForegroundJob）。
-        const time = running ? undefined : (typeof root.time === 'number' ? root.time : typeof root.callTime === 'number' ? root.callTime : undefined);
+        // time：这一阶段的起始时刻——开着的调用是它的起跑时刻，已结算是结果的落地时刻
+        // （见 isForegroundJob / isSettledForegroundJob）。
+        const time = typeof root.time === 'number' ? root.time : (typeof root.callTime === 'number' ? root.callTime : undefined);
         return { id: String(key), name, running, detail: command.slice(0, 90), command, time, background };
       }
 
@@ -1031,9 +1030,11 @@
             if (!anchor || !panel) return;
             const margin = 12;
             const width = panel.offsetWidth;
+            const limit = window.innerWidth - margin - width;
             const idealLeft = anchor.left + anchor.width / 2 - width / 2;
-            const clamped = Math.max(margin, Math.min(idealLeft, window.innerWidth - margin - width));
-            const left = freeze && frozenLeft !== null ? frozenLeft : clamped;
+            const clamped = Math.max(margin, Math.min(idealLeft, limit));
+            // 冻结的是「当时算好的位置」；窗口变窄时仍要夹回视口内，不能停在视口外面。
+            const left = freeze && frozenLeft !== null ? Math.max(margin, Math.min(frozenLeft, limit)) : clamped;
             frozenLeft = left;
             const top = Math.max(margin, anchor.top - 8 - panel.offsetHeight);
             setPosition((current) => (current && current.left === left && current.top === top ? current : { left, top }));
@@ -1356,11 +1357,11 @@
               strokeWidth: 2,
               paintOrder: 'stroke fill',
             }),
-            h('g', { key: 'eyes', className: 'dsc-face-eyes', fill: ink }, h('g', { key: 'bounce', className: 'dsc-face-bounce' }, [
+            h('g', { key: 'eyes', className: 'dsc-face-eyes', fill: ink }, [
               h('g', { key: 'lids', className: 'dsc-face-lids' }, Object.keys(FACE_EYES).map((item) => h('g', { key: item, 'data-eye-expression': item }, FACE_EYES[item]))),
               // 闭眼单独画横胶囊，避免纵向缩放把端部圆角压成细线。
               h('g', { key: 'closed', className: 'dsc-face-closed' }, [7, 13].map((x) => h('rect', { key: x, x, y: 8, width: 4, height: 2, rx: 1 }))),
-            ])),
+            ]),
             state === 'done' || state === 'ended'
               ? h('g', { key: 'badge', fill: 'none' }, [
                   // 徽标整体画在 viewBox 之内（圆心 5,15 半径 5）——overflow:visible 的脸
@@ -2678,10 +2679,11 @@
         // ② 工作流运行自己登记的 workflow 任务——已由 workflow-run 节点表示，再算一次就重复。
         // 在跑的和已结算的都剔：已结算的前台任务若留下，离开期间只跑过命令的回合会在切回时冒出一个总结。
         const jobCalls = useMemo(() => {
-          // 前台调用的出处：命令全文 → 调用结算时刻（还开着的记 Infinity）。后台调用（run_in_background）不算出处。
+          // 前台调用的出处：命令全文 → { open：还开着 / time：开着的记起跑时刻，已结算的记结算时刻 }。
+          // 同一命令出现多次时取最近一次。后台调用（run_in_background）不算出处。
           const calls = new Map();
           for (const run of toolRuns) {
-            if (run.command && !run.background) calls.set(run.command, run.running ? Infinity : run.time);
+            if (run.command && !run.background) calls.set(run.command, { open: run.running, time: run.time });
           }
           return calls;
         }, [toolRuns]);
@@ -2999,12 +3001,18 @@
               }),
             );
           let disposeDock = mount(undefined);
+          // jobs 是可选服务：到位后带上它重挂一次，撤掉时挂回不带 jobs 的版本。
+          // 插件自己卸载时作用域会一并释放——那时只清理，不在垂死的 fiber 上再注册一次。
+          let alive = true;
+          ctx.effect(() => () => {
+            alive = false;
+          }, PLUGIN_ID + ': lifetime');
           ctx.inject(['jobs'], (scope) => {
             disposeDock();
             disposeDock = mount(scope.jobs);
             return () => {
               disposeDock();
-              disposeDock = mount(undefined);
+              if (alive) disposeDock = mount(undefined);
             };
           });
           // 对话流中的子智能体工具卡（keyed 命中替换内置 DetailsRow；出错时它接管）。

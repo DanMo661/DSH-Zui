@@ -16,7 +16,8 @@ a two-pane model picker with the thought-effort slider, the agent-team switch, Z
 permission modes, an animated status capsule row (live agents → turn summary), and a command
 directory — all pure client UI.
 
-> 配图由本插件以示例数据渲染，不含任何真实会话内容。
+> 配图均由本插件渲染：除权限配色图是真机上只裁下触发器的截图外，其余以示例数据渲染，
+> 不含任何真实会话内容。
 
 > **ZCode 开源移植声明**：模型选择双栏面板、思考强度滑杆（渐变、气泡流动、档位圆点、白色滑块）、
 > 模型切换 Toast、权限模式配色规则、子智能体头像九色板与脸部动作、状态胶囊及其出退场动效均改编自
