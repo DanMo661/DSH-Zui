@@ -643,6 +643,18 @@
         return now - at < FOREGROUND_GRACE_MS && (typeof job.startedAt !== 'number' || at >= job.startedAt - 1000);
       }
 
+      /**
+       * 已结算的任务是不是随某次前台调用一起收尾的。和 isForegroundJob 的区别：没有「结算不久」
+       * 这一条——历史前台调用的任务早就不跑了，照样算前台；但调用结算之后还继续跑了超过宽限期的，
+       * 是超时被提升为后台的同一个任务，算活动。
+       */
+      function isSettledForegroundJob(job, calls) {
+        const at = calls.get(normalizeText(job.label));
+        if (at === undefined || at === Infinity) return false;
+        if (typeof job.finishedAt === 'number' && job.finishedAt - at >= FOREGROUND_GRACE_MS) return false;
+        return typeof job.startedAt !== 'number' || at >= job.startedAt - 1000;
+      }
+
       /** 胶囊里的头像名额：先给运行中，其次已完成，再按创建时间新→旧；展示时已完成的在左。 */
       function pickAvatars(children) {
         const rank = (agent) => (agent.running ? 0 : agent.state === 'done' ? 1 : 2);
@@ -1027,16 +1039,18 @@
             setPosition((current) => (current && current.left === left && current.top === top ? current : { left, top }));
           };
           place();
-          // 内容增删改面板高度，输入区行数变化挪动触发器：都重新落位（水平冻结时只有垂直会动）。
+          // 内容增删改面板高度：ResizeObserver 在绘制前就重新落位，不闪。
           const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
           if (observer && panelRef.current) observer.observe(panelRef.current);
-          if (observer && anchorRef.current) observer.observe(anchorRef.current);
-          window.addEventListener('resize', place);
-          window.addEventListener('scroll', place, true);
+          // 触发器平移（胶囊的位移动画、输入区上方行数增减）不改变它的尺寸，ResizeObserver
+          // 不会响应对位变化——打开期间每帧对一次位；位置没变就不会触发渲染。
+          let frame = requestAnimationFrame(function track() {
+            place();
+            frame = requestAnimationFrame(track);
+          });
           return () => {
+            cancelAnimationFrame(frame);
             if (observer) observer.disconnect();
-            window.removeEventListener('resize', place);
-            window.removeEventListener('scroll', place, true);
           };
         }, [open, enabled, anchorRef, panelRef, freeze]);
         return position;
@@ -2657,23 +2671,29 @@
         const toolRuns = useConversation(selectToolRuns);
         const jobRows = useJobRows(jobs, sessionId);
         const children = useMemo(() => buildChildren(projections?.[sessionId], summaries, statuses), [projections, summaries, statuses, sessionId]);
-        // 任务名册里混着两类不算「活动」的行：
+        // 任务名册里混着三类不算「活动」的行：
         // ① 前台 shell 调用——宿主把每条命令都登记成一条「工具自己等着它跑完」的任务（label 就是命令），
-        //    跑完即结。对话里对应的根工具调用就是它的出处（见 isForegroundJob）。
+        //    跑完即结。对话里对应的根工具调用就是它的出处（见 isForegroundJob / isSettledForegroundJob）。
         //    不剔除的话每跑一条命令胶囊就弹上来又沉下去（ZCode 只有后台 bash 才算活动）；
         // ② 工作流运行自己登记的 workflow 任务——已由 workflow-run 节点表示，再算一次就重复。
-        const liveJobs = useMemo(() => {
+        // 在跑的和已结算的都剔：已结算的前台任务若留下，离开期间只跑过命令的回合会在切回时冒出一个总结。
+        const jobCalls = useMemo(() => {
           // 前台调用的出处：命令全文 → 调用结算时刻（还开着的记 Infinity）。后台调用（run_in_background）不算出处。
           const calls = new Map();
           for (const run of toolRuns) {
             if (run.command && !run.background) calls.set(run.command, run.running ? Infinity : run.time);
           }
+          return calls;
+        }, [toolRuns]);
+        const liveJobs = useMemo(() => {
           const now = Date.now();
           return Array.isArray(jobRows)
-            ? jobRows.filter((job) => isLiveJob(job) && job.kind !== 'workflow' && !isForegroundJob(job, calls, now))
+            ? jobRows.filter((job) => isLiveJob(job) && job.kind !== 'workflow' && !isForegroundJob(job, jobCalls, now))
             : EMPTY;
-        }, [jobRows, toolRuns]);
-        const settledJobs = useMemo(() => (Array.isArray(jobRows) ? jobRows.filter((job) => !isLiveJob(job)) : EMPTY), [jobRows]);
+        }, [jobRows, jobCalls]);
+        const settledJobs = useMemo(() => (Array.isArray(jobRows)
+          ? jobRows.filter((job) => !isLiveJob(job) && job.kind !== 'workflow' && !isSettledForegroundJob(job, jobCalls))
+          : EMPTY), [jobRows, jobCalls]);
         const todos = Array.isArray(todoValue) ? todoValue : EMPTY;
         const [openId, setOpenId] = useState(null);
         const toggle = useCallback((id) => setOpenId((current) => (current === id ? null : id)), []);
