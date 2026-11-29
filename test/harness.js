@@ -384,6 +384,26 @@
     },
     subscribe: subscribe,
   };
+  // 四个内置预设在触发器上的显示名与图标（宿主 PermissionSelect 的样子：图标跟随 currentColor；本仓库自画的线条图，不是宿主的图标文件）。
+  var PERMISSION_PRESETS = {
+    'danger-full-access': { zh: '完全权限', en: 'Full access', icon: 'alert' },
+    'workspace-write': { zh: '工作区内修改', en: 'Workspace write', icon: 'edit' },
+    'read-only': { zh: '仅可查看', en: 'Read only', icon: 'check' },
+    'auto': { zh: '自动审查', en: 'Auto review', icon: 'auto' },
+  };
+  function permissionIcon(kind) {
+    var stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' };
+    var shield = h('path', { key: 'shield', d: 'M8 1.6l5.2 2v4.1c0 3.2-2.2 5.6-5.2 6.7-3-1.1-5.2-3.5-5.2-6.7V3.6z' });
+    var marks = {
+      alert: [h('path', { key: 'a', d: 'M8 5.2v3' }), h('path', { key: 'b', d: 'M8 10.6h.01' })],
+      edit: [h('path', { key: 'a', d: 'M5.6 10.4l.5-1.9 3-3 1.4 1.4-3 3z' })],
+      check: [h('path', { key: 'a', d: 'M5.6 7.9l1.6 1.6 3.2-3.3' })],
+    };
+    if (kind === 'auto') {
+      return h('svg', { viewBox: '0 0 16 16', width: 14, height: 14 }, h('g', stroke, h('circle', { key: 'c', cx: 8, cy: 8, r: 6.2 }), h('path', { key: 'a', d: 'M5.8 10.4l2.2-5.6 2.2 5.6M6.6 8.8h2.8' })));
+    }
+    return h('svg', { viewBox: '0 0 16 16', width: 14, height: 14 }, h('g', stroke, shield, marks[kind] || [h('path', { key: 'd', d: 'M8 8h.01' })]));
+  }
   // 参照按钮：与宿主触发器同样的类但不经过本插件的包装，用来取「未着色」的计算色。
   function HostPermission(props) {
     var selection = props.useProjection('permissions');
@@ -391,6 +411,7 @@
       return s.value;
     });
     var value = selection && selection.currentValue;
+    var preset = PERMISSION_PRESETS[value];
     // 与宿主 PermissionSelect 同形：锚点按钮直接是 Fragment 的子节点（没有外层盒子）。
     return h(
       'button',
@@ -407,8 +428,8 @@
           if (typeof props.select === 'function') props.select(value);
         },
       },
-      h('span', { className: 'host-icon' }, h('svg', { viewBox: '0 0 16 16', width: 14, height: 14 }, h('circle', { key: 'c', cx: 8, cy: 8, r: 6, fill: 'currentColor' }))),
-      h('span', { className: 'host-label' }, value || '?'),
+      h('span', { className: 'host-icon' }, permissionIcon(preset ? preset.icon : 'dot')),
+      h('span', { className: 'host-label' }, value ? (preset ? preset[lang()] : value) : '?'),
       h('span', { className: 'host-chevron' }, '⌄'),
     );
   }
@@ -587,9 +608,131 @@
     );
   }
 
+  // ---- 出图专用场景（shots.cjs 的 README 配图）。都用 .shot-stage 摆在视口正中；现有用例不挂这些场景。----
+  // 本插件自己注册在某条槽上的条目（权限槽上要绕开测试台的宿主替身）。
+  function ownEntry(name) {
+    return ctx.slots.raw(name)
+      .filter(function (e) {
+        return e.component !== HostPermission;
+      })
+      .sort(function (a, b) {
+        return (a.options.priority ?? 0) - (b.options.priority ?? 0);
+      })[0];
+  }
+  // 完整的输入区。挂载前用 window.__h.composerSpec 定制：
+  //   width   卡片宽度（缺省 780，与宿主 composer 的最大宽度一致）
+  //   dock    是否画上方的状态胶囊行（缺省 true）
+  //   card    是否画输入卡片（缺省 true）
+  //   lines   输入框里的示例文字，一行一个元素（空数组 = 空输入框）
+  //   add / perm  卡片底行左侧的 ／ 权限座位 画不画（缺省都画）
+  // 右侧固定是 [模型座位][发送按钮]，几何与 Model 场景同一套 .composer-row 规则。
+  function Composer() {
+    var spec = Object.assign({ width: 780, dock: true, card: true, lines: [], add: true, perm: true }, (window.__h && window.__h.composerSpec) || {});
+    var base = useStandardProps();
+    var locked = Boolean(window.__h && window.__h.locked);
+    var dockEntry = ctx.slots.entriesOfSlot('conversation.input.dock').find(function (e) {
+      return e.options.id === 'todo';
+    });
+    var modelEntry = entryOf('conversation.input.model');
+    var permSelf = ownEntry('conversation.input.permission');
+    var dockProps = Object.assign({}, base);
+    if (dockEntry) dockProps.t = ctx.locale.bind(dockEntry.options.locale);
+    var permProps = Object.assign({}, base, { locked: locked });
+    if (permSelf) permProps.t = ctx.locale.bind(permSelf.options.locale);
+    // 模型座位：标准 kit + 条目自己 inject 的结果，t 绑条目的 locale（与 Model 场景同一套约定，没有界面语言）。
+    var modelProps = Object.assign({}, base, { locked: locked, onTeamToggle: function () {} });
+    delete modelProps.lang;
+    if (modelEntry) modelProps.t = ctx.locale.bind(modelEntry.options.locale);
+    return h(
+      'div',
+      { id: 'stage', className: 'shot-stage' },
+      h(
+        'div',
+        { id: 'composer', className: 'composer-full', style: { width: spec.width + 'px' } },
+        spec.dock ? h('div', { className: 'composer-dock', id: 'dock' }, dockEntry ? h(dockEntry.component, dockProps) : null) : null,
+        spec.card
+          ? h(
+              'div',
+              { className: 'composer-card composer-card--full', id: 'card' },
+              h('div', { className: 'composer-editor composer-editor--text', id: 'editor' }, (spec.lines || []).map(function (line, index) { return h('div', { key: index }, line); })),
+              h(
+                'div',
+                { className: 'composer-row', id: 'row' },
+                h(
+                  'div',
+                  { className: 'composer-tools', id: 'tools' },
+                  spec.add ? h('span', { className: 'composer-add', 'aria-hidden': 'true' }, '+') : null,
+                  spec.perm ? h('div', { id: 'perm' }, permSelf ? h(permSelf.component, permProps) : null) : null,
+                ),
+                h(
+                  'div',
+                  { className: 'composer-trailing', id: 'trailing' },
+                  h('div', { className: 'composer-standard', id: 'standard' }, modelEntry ? h(modelEntry.component, Object.assign(modelProps, modelEntry.inject('s1'))) : null),
+                  h('button', { type: 'button', className: 'composer-send', id: 'send', 'aria-label': 'send' }, '↑'),
+                ),
+              ),
+            )
+          : null,
+      ),
+    );
+  }
+  // 四个档位的权限触发器排成两行两列：每个格子里都是本插件的权限座位包着宿主替身，各喂一个固定的 permissions 投影。
+  function PermGrid() {
+    var self = ownEntry('conversation.input.permission');
+    var modes = ((window.__h && window.__h.permModes) || ['danger-full-access', 'workspace-write', 'read-only', 'auto']).filter(function (mode) {
+      return Boolean(PERMISSION_PRESETS[mode]);
+    });
+    var base = useStandardProps();
+    return h(
+      'div',
+      { id: 'stage', className: 'shot-stage' },
+      h(
+        'div',
+        { id: 'permgrid', className: 'perm-grid' },
+        modes.map(function (mode) {
+          var props = {
+            sessionId: SID,
+            useProjection: function (key) {
+              return key === 'permissions' ? { currentValue: mode } : base.useProjection(key);
+            },
+            locked: Boolean(window.__h && window.__h.locked),
+          };
+          if (self) props.t = ctx.locale.bind(self.options.locale);
+          return h('div', { key: mode, className: 'perm-cell', 'data-mode': mode }, self ? h(self.component, props) : null);
+        }),
+      ),
+    );
+  }
+  // 对话流里竖排的几张子智能体卡片，外面是时间线那一列的圆角面板底（样式见 harness.html 的 .toolstack），
+  // 卡片之间用插件自己的 .dsc-sep 分隔线。挂载前用 window.__h.cards = [{ phase, block }, …] 给每一张自己的调用块
+  // （各自对应不同的子会话，见 test-toolcard.cjs 的写法）。
+  function Tools() {
+    var entry = entryOf('tool.call.toolview', function (e) {
+      return e.options.key === 'subagent';
+    });
+    var cards = (window.__h && window.__h.cards) || [];
+    var base = useStandardProps();
+    if (!entry) return h('div', { id: 'toolstack' }, 'no tool entry subagent');
+    var rows = [];
+    cards.forEach(function (card, index) {
+      if (index > 0) rows.push(h('div', { key: 'sep' + index, className: 'dsc-sep' }));
+      rows.push(h('div', { key: index, id: 'tool-' + index }, h(entry.component, {
+        toolName: 'subagent',
+        block: card.block,
+        phase: card.phase,
+        sessionId: SID,
+        useSessions: base.useSessions,
+        useSessionStatus: base.useSessionStatus,
+        t: ctx.locale.bind(entry.options.locale),
+        lang: lang(),
+      })));
+    });
+    return h('div', { id: 'stage', className: 'shot-stage' }, h('div', { id: 'toolstack', className: 'toolstack' }, rows));
+  }
+
   function render(scenario) {
     // blank：把 dock 卸掉——模拟「切走会话」（账本保留在模块里，重挂时走 rejoin）。
-    var view = scenario === 'perm' ? Perm : scenario === 'tool' ? Tool : scenario === 'model' ? Model : scenario === 'blank' ? function Blank() { return h('div', { id: 'blank' }, 'blank'); } : Dock;
+    var view = scenario === 'perm' ? Perm : scenario === 'tool' ? Tool : scenario === 'model' ? Model : scenario === 'blank' ? function Blank() { return h('div', { id: 'blank' }, 'blank'); } : scenario === 'composer' ? Composer : scenario === 'permgrid' ? PermGrid : scenario === 'tools' ? Tools : Dock;
     if (!root) root = ReactDOM.createRoot(document.getElementById('root'));
     // 每次 mount 换 key：等价于一次全新的挂载（模拟页面加载 / 流式新插入的节点）。
     root.render(h(view, { key: mountKey }));
@@ -738,6 +881,46 @@
         window.__modelState = modelState;
         window.__modelEmit();
       }
+    },
+    // 给某个 provider 改显示名（同样是不可变更新）——出图时用宿主的中文显示名。
+    renameProvider(id, name) {
+      modelState = Object.assign({}, modelState, {
+        groups: modelState.groups.map((group) => (group.id === id ? { ...group, name } : group)),
+      });
+      window.__modelState = modelState;
+      window.__modelEmit();
+    },
+    // 往某个 provider 下再加一个模型（目录里已有同 id 的就不动）。
+    addModel(providerId, model) {
+      const group = modelState.groups.find((item) => item.id === providerId);
+      if (group && !group.models.some((item) => item.id === model.id)) {
+        modelState = Object.assign({}, modelState, {
+          groups: modelState.groups.map((item) => (item.id === providerId ? { ...item, models: item.models.concat([model]) } : item)),
+        });
+        window.__modelState = modelState;
+        window.__modelEmit();
+      }
+    },
+    // 出图用：给滚动容器画一枚细滚动条滑块。Chrome 是带 --hide-scrollbars 起的（见 cdp.cjs），原生滚动条
+    // 一律不画，连 ::-webkit-scrollbar / scrollbar-color 都不起作用——「限高、内部滚动」的样子只能这样补出来。
+    // 颜色跟 tokens.css 的 --dsw-alias-scrollbar-* 一个口径；返回画出来的几何，调用方在内容再变之后重画。
+    scrollbar(selector, color) {
+      const el = document.querySelector(selector);
+      const old = document.getElementById('__h-scrollbar');
+      if (old) old.remove();
+      if (!el || el.scrollHeight <= el.clientHeight) return null;
+      const box = el.getBoundingClientRect();
+      const inset = 3;
+      const track = box.height - inset * 2;
+      const thumb = Math.max(24, Math.round((track * el.clientHeight) / el.scrollHeight));
+      const max = el.scrollHeight - el.clientHeight;
+      const top = box.top + inset + Math.round((track - thumb) * (max > 0 ? el.scrollTop / max : 0));
+      const bar = document.createElement('div');
+      bar.id = '__h-scrollbar';
+      bar.setAttribute('aria-hidden', 'true');
+      bar.style.cssText = 'position:fixed;z-index:1200;pointer-events:none;width:6px;border-radius:3px;background:' + (color || 'rgba(13,13,13,.18)') + ';left:' + (box.right - inset - 6) + 'px;top:' + top + 'px;height:' + thumb + 'px';
+      document.body.appendChild(bar);
+      return { left: box.right - inset - 6, top, width: 6, height: thumb };
     },
     fetch: {
       set: function (path, spec) { fetchRoutes[path] = spec; },

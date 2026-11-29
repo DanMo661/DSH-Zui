@@ -30,6 +30,20 @@
   .composer-trailing { display: flex; align-items: center; flex: none; margin-left: auto; gap: 12px; min-width: 0; }
   .composer-standard { display: flex; align-items: center; gap: 12px; min-width: 0; }
   .composer-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: none; border-radius: 999px; background: var(--dsw-alias-brand-primary); color: #fff; transform: translateY(-2px); font-size: 16px; line-height: 1; cursor: pointer; }
+  /* ---- 出图专用场景（shots.cjs 的 README 配图才用；现有用例不挂这些场景）----
+     .shot-stage：把主角摆在视口正中（浮层由插件按视口坐标定位，画布在 shots.cjs 里按实测包围盒铺在主角下面）。 */
+  .shot-stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .shot-stage > * { pointer-events: auto; }
+  /* composer：完整的输入区。上方 dock 行与 Dock 场景同一个 .composer-dock，下面是卡片；
+     卡片底行左 [＋][权限座位]、右 [模型座位][发送按钮]，几何照抄 .composer-row / .composer-trailing。 */
+  .composer-full { display: flex; flex-direction: column; align-items: center; }
+  .composer-card--full { width: 100%; height: auto; padding: 6px; }
+  .composer-editor--text { height: auto; min-height: 64px; color: var(--dsw-alias-label-primary); }
+  /* permgrid：四个档位的宿主权限触发器排成两行两列。 */
+  .perm-grid { display: grid; grid-template-columns: auto auto; gap: 36px 64px; justify-items: start; }
+  /* tools：对话流里竖排的子智能体卡片。外层是时间线那一列的面板底，底色 / 圆角 / 投影 / 字号行高都取插件浮层用的同一套 token
+     （浅色近白、深色深灰），卡片之间是插件自己的 .dsc-sep 分隔线。 */
+  .toolstack { display: flex; flex-direction: column; width: 440px; box-sizing: border-box; padding: 6px; border-radius: var(--dsw-radius-lg); background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; }
 </style>
 <div id="root"></div>
 <script src="vendor/react.production.min.js"></script>

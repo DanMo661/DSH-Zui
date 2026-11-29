@@ -38,6 +38,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "README.en.md",
     "LICENSE",
     "NOTICE.md",
     "LICENSES/ZCode-APACHE-2.0.txt",
