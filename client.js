@@ -56,6 +56,7 @@
       'todo.title': '待办事项',
       'todo.empty': '暂无待办',
       'activity.running': '活跃中',
+  'model.switched': '已从 {from} 切换至 {to}',
       'activity.completed': '已完成',
       'activity.title': '智能体活动',
       'agent.running': '运行中',
@@ -136,6 +137,7 @@
       'todo.title': 'Tasks',
       'todo.empty': 'No to-dos yet',
       'activity.running': 'Active',
+  'model.switched': 'Switched from {from} to {to}',
       'activity.completed': 'Done',
       'activity.title': 'Agent activity',
       'agent.running': 'Running',
@@ -359,6 +361,11 @@
     '@media(hover:hover){.dsc-modeltrigger:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}}',
     '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     '.dsc-modeltrigger .dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    // ---- 切换模型 Toast（ZCode model-switch-toast：顶部居中，文案「已从 X 切换至 Y」）----
+    '.dsc-switchtoast{position:fixed;top:14px;left:50%;translate:-50% 0;z-index:1400;box-sizing:border-box;max-width:min(90vw,560px);padding:8px 18px;border-radius:999px;background:var(--dsw-specific-menu,#1f2937);color:var(--dsw-alias-label-primary,#f3f4f6);font-size:13px;line-height:20px;box-shadow:0 6px 24px rgba(0,0,0,.25);border:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.3));animation:dsc-toast-in 220ms cubic-bezier(.4,0,.2,1)}',
+    '@keyframes dsc-toast-in{from{opacity:0;margin-top:-10px}to{opacity:1;margin-top:0}}',
+    '@media (prefers-reduced-motion:reduce){.dsc-switchtoast{animation:none}}',
+    // ---- 切换模型 Toast（顶部居中）结束 ----
     '.dsc-mrow:focus-visible,.dsc-effort-pill:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     // ---- 回合触发标记：keyed 接管 turn-trigger，事件带发送者头像脸与身份 ----
     '.dsc-trigger{display:flex;align-items:flex-start;gap:6px;margin:2px 0;padding:1px 8px 1px 0}',
@@ -385,9 +392,10 @@
     '.dsc-slider[data-disabled=true] .dsc-slider-range{cursor:default}',
     '.dsc-slider-visual{position:absolute;inset:0;border-radius:inherit;pointer-events:none}',
     '.dsc-slider-track{position:absolute;left:0;right:0;top:7px;height:14px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18));box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l1,rgba(127,127,127,.25));overflow:hidden}',
-    '.dsc-slider-fill{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:var(--dsw-alias-state-success-primary,#22c55e);transition:width 120ms ease-out}',
+    '.dsc-slider-fill{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:#22c55e;transition:width 120ms ease-out}',
     // 纯色→渐变不能直接插值：常驻渐变层只在最高档淡入（沿 oklch 较短色相路径经青色）。
-    '.dsc-slider-fill::before{content:"";position:absolute;inset:0;border-radius:inherit;opacity:0;transition:opacity 200ms ease-out;background:linear-gradient(270deg in oklch shorter hue,var(--dsw-alias-brand-primary,#3b82f6) 0%,var(--dsw-alias-state-success-primary,#22c55e) 100%)}',
+    // 颜色照抄 ZCode：blue-500 → success（不用 DSH 主题变量——它的 brand 是深色，会发黑）。
+    '.dsc-slider-fill::before{content:"";position:absolute;inset:0;border-radius:inherit;opacity:0;transition:opacity 200ms ease-out;background:linear-gradient(270deg in oklch shorter hue,#3b82f6 0%,#22c55e 100%)}',
     // GLM FlashX / Highspeed 专用：蓝→紫（oklab 直接插值，避免绿色起点发青）。
     '.dsc-slider-fill[data-highspeed=true]::before{background:linear-gradient(90deg in oklab,var(--dsw-alias-brand-primary,#3b82f6) 0%,#a855f7 100%)}',
     '.dsc-slider-fill[data-max=true]::before{opacity:1}',
@@ -1263,6 +1271,18 @@
         return '';
       }
 
+      /** 模型切换 Toast（ZCode model-switch-toast 规格：顶部居中，3s 自动消失）。 */
+      function SwitchToast({ text, onDone }) {
+        useEffect(() => {
+          const timer = setTimeout(onDone, 3000);
+          return () => clearTimeout(timer);
+        }, [onDone]);
+        return ReactDOM.createPortal(
+          h('div', { className: 'dsc-switchtoast', role: 'status' }, text),
+          document.body,
+        );
+      }
+
       function ModelSeat({ locked, available, seatFailed, directory, load, select, resolveText, t, renderSlot, useProjection, onTeamToggle }) {
         // 目录解析失败时显式抛错 → 条目弃用 → 内置选择器接管（渲染 null 会把座位顶没）。
         if (seatFailed) throw new Error('model directory unavailable - yielding seat to the built-in picker');
@@ -1280,6 +1300,9 @@
         // pointerup/keyup 提交；1.5s 未被快照确认自动回弹，关面板复位。
         const [pendingEffort, setPendingEffort] = useState(null);
         const pendingTimer = useRef(null);
+        // 模型切换 Toast（ZCode model-switch-toast）：会话完成模型切换后顶部居中提示。
+        const [switchToast, setSwitchToast] = useState(null);
+        const lastModelLabel = useRef(null);
         const anchorRef = useRef(null);
         useEffect(() => () => {}, []);
         // 面板内的错误常驻：出现后稳定占位（高度不再跳动），直到下一次成功提交或关面板才消失。
@@ -1336,6 +1359,15 @@
             setErrorText(null);
           }
         }, [open]);
+        // 会话完成模型切换 → 顶部居中 Toast「已从 X 切换至 Y」（首帧/空值不提示）。
+        const currentModelLabel = currentModel ? String(currentModel.name) : null;
+        useEffect(() => {
+          const previous = lastModelLabel.current;
+          lastModelLabel.current = currentModelLabel;
+          if (previous !== null && currentModelLabel !== null && previous !== currentModelLabel) {
+            setSwitchToast({ key: Date.now(), text: t('model.switched', { from: previous, to: currentModelLabel }) });
+          }
+        }, [currentModelLabel, t]);
         const dragTo = (index) => {
           clearTimeout(pendingTimer.current);
           setPendingEffort(index);
@@ -1408,6 +1440,7 @@
         return h(
           'div',
           { className: 'dsc-modelseat' },
+          switchToast ? h(SwitchToast, { key: switchToast.key, text: switchToast.text, onDone: () => setSwitchToast(null) }) : null,
           h(
             'button',
             {
@@ -1439,7 +1472,7 @@
           ),
           h(
             Popover,
-            { open, anchorRef, onClose: close, label: aria, anchorName: '--dsc-anchor-model', wide: true },
+            { open, anchorRef, onClose: close, label: aria, wide: true },
             h(
               'div',
               { className: 'dsc-modelpop' },
@@ -1620,6 +1653,13 @@
         { top: 15, size: 3, duration: 3.3, delay: -1.2 },
         { top: 7, size: 4, duration: 3.6, delay: -3.1 },
       ];
+      // ZCode 高速档（FlashX / Highspeed）：32 粒气泡、0.8~1.2s 的快速流动——
+      // 直观表达「输出很快」；尺寸循环复用常规种子。
+      const HIGHSPEED_BUBBLES = Array.from({ length: 32 }, (_, index) => ({
+        ...EFFORT_BUBBLES[index % EFFORT_BUBBLES.length],
+        duration: (8 + (index % 5)) / 10,
+        delay: -index * 0.137,
+      }));
 
       /**
        * 思考强度滑杆——ZCode composer-thought-slider 移植（紧凑档：28px 交互区、14px 轨道、22px 滑块）。
@@ -1639,6 +1679,7 @@
           if (off) return;
           if (typeof onCommit === 'function') onCommit(Number(event.target.value));
         };
+        const bubbles = highspeed ? HIGHSPEED_BUBBLES : EFFORT_BUBBLES;
         return h('div', { className: 'dsc-slider', 'data-disabled': off ? 'true' : undefined },
           h('div', { key: 'visual', className: 'dsc-slider-visual', 'aria-hidden': true },
             h('div', { className: 'dsc-slider-track' },
@@ -1650,12 +1691,12 @@
               },
                 filled && atMax
                   ? h('div', { className: 'dsc-slider-bubbles' },
-                      EFFORT_BUBBLES.map((bubble, index) =>
+                      bubbles.map((bubble, index) =>
                         h('span', {
                           key: index,
                           className: 'dsc-slider-bubble',
                           style: {
-                            top: Math.min(9, Math.round(4 + bubble.top * 0.33)) + 'px',
+                            top: Math.round(7 + bubble.top * (14 / 24)) + 'px',
                             height: Math.min(3, bubble.size) + 'px',
                             animationDuration: bubble.duration + 's',
                             animationDelay: bubble.delay + 's',
