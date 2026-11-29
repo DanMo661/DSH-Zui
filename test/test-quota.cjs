@@ -6,7 +6,7 @@
 const { open, check, summary, sleep, finish } = require('./cdp.cjs');
 const { motion } = require('./motion.cjs');
 
-const PRIMARY = '/api/dsh-pulse/quota';
+const PRIMARY = '/api/dsh-zui/quota';
 const FALLBACK = '/api/glm-quota';
 const RING = '#model .dsc-quota';
 const C = 2 * Math.PI * 10;

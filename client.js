@@ -1,5 +1,5 @@
 /**
- * dsh-pulse —— 浏览器半边。
+ * dsh-zui —— 浏览器半边。
  *
  * 把输入框上方那块 Todo dock 换成一行 ZCode 风格的「状态胶囊」：
  *
@@ -30,7 +30,7 @@
  * 渲染出错由条目级错误边界接住并显示最简兜底胶囊（8 秒自动重试），
  * 兜底本身再崩才会 abdicate、由内置 Todo dock 回位。
  *
- * - 额度圆环的数据来自 Host 半边（index.js）注册的经鉴权路由 `GET /api/dsh-pulse/quota`：API key 由
+ * - 额度圆环的数据来自 Host 半边（index.js）注册的经鉴权路由 `GET /api/dsh-zui/quota`：API key 由
  *   Host 按引用名解析、只用于上游请求，不出 Host 进程；这条路由不在时（Host 半边还没随重启加载）
  *   退回同形的 `/api/glm-quota`（dsh-glm-quota-dock 注册的）。这是本插件唯一一条自有的 HTTP 路由。
  *
@@ -49,8 +49,8 @@
 (function () {
   'use strict';
 
-  const PLUGIN_ID = 'dsh-pulse';
-  const NS = 'dsh-pulse';
+  const PLUGIN_ID = 'dsh-zui';
+  const NS = 'dsh-zui';
   const SLOT = 'conversation.input.dock';
   /** 与 ui-conversation 内置 Todo dock 相同的 id：更低 priority 的同 id 条目会遮蔽它。 */
   const TODO_ID = 'todo';
@@ -2027,10 +2027,10 @@
       // ------------------------------------------------------------------
 
       /**
-       * 两条路由的 payload 同形（Host 半边见 index.js）：先打 `/api/dsh-pulse/quota`，
+       * 两条路由的 payload 同形（Host 半边见 index.js）：先打 `/api/dsh-zui/quota`，
        * 404 / 非 JSON / 未配置时退到第三方插件 dsh-glm-quota-dock 的 `/api/glm-quota`；两条都不在才算没有可用路由。
        */
-      const QUOTA_ROUTES = ['/api/dsh-pulse/quota', '/api/glm-quota'];
+      const QUOTA_ROUTES = ['/api/dsh-zui/quota', '/api/glm-quota'];
       /** 官方用量页：与 dsh-glm-quota-dock 的入口同一地址、同一打开方式（新标签页 + noopener）。 */
       const QUOTA_USAGE_URL = 'https://bigmodel.cn/coding-plan/personal/usage';
       /** 刷新节奏：页面可见且活跃时 60 秒一轮；5 分钟没有操作算闲置，降到 5 分钟一轮；页面隐藏即停。 */
