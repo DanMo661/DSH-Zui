@@ -1,4 +1,4 @@
-# dsh-pulse（原 dsh-status-capsules）—— DSH bundle patch
+# DSH-Zui（安装标识 / npm 包名 dsh-pulse）—— DSH bundle patch
 #
 # 把本插件作为一条 Loader 条目插入 profile 配置树。
 # 浏览器半边（client.js）会遮蔽 ui-conversation 内置的 Todo dock，

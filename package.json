@@ -18,6 +18,13 @@
   "type": "module",
   "main": "index.js",
   "icon": "./icon.svg",
+  "author": "DanMo661",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DanMo661/DSH-Zui.git"
+  },
+  "homepage": "https://github.com/DanMo661/DSH-Zui#readme",
+  "bugs": "https://github.com/DanMo661/DSH-Zui/issues",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -33,7 +40,8 @@
     "README.md",
     "LICENSE",
     "NOTICE.md",
-    "LICENSES/ZCode-APACHE-2.0.txt"
+    "LICENSES/ZCode-APACHE-2.0.txt",
+    "assets/*.png"
   ],
   "dsh": {
     "bundle": {
@@ -51,9 +59,6 @@
     "node": ">=20.11"
   },
   "peerDependencies": {
-    "react": "*"
-  },
-  "devDependencies": {
     "react": "*"
   },
   "license": "MIT"

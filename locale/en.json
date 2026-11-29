@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Status Capsules",
-    "description": "Shows ZCode-style status capsules above the composer: todo progress, subagent avatars and background jobs. Click to open the todo list, the subagent directory and the workflow directory."
+    "title": "DSH-Zui",
+    "description": "A ZCode-style UI pack for DSH: two-pane model picker with the thought-effort slider, colored permission modes, an animated status capsule row (live subagents to turn summary), and live subagent cards."
   }
 }

@@ -3,10 +3,12 @@
 **ZCode 风格的 DeepSeek Harness 界面增强包**：把 composer 的模型选择器换成 ZCode 双栏面板与思考强度滑杆，给权限模式档位上 ZCode 的配色，把输入框上方的待办面板换成会出会退的状态胶囊，给子智能体加上九色头像、实时卡片与命令目录。
 
 <p align="center">
-  <img src="assets/model-picker.png" width="72%" alt="模型选择面板：双栏 provider/模型 + 思考强度滑杆 + 智能体团队协作开关" />
+  <img src="assets/model-picker.png" width="46%" alt="模型选择面板：双栏 provider/模型 + 思考强度滑杆 + 智能体团队协作开关" />
 </p>
 <p align="center">
-  <img src="assets/activity-capsule.png" width="30%" alt="活动胶囊：子智能体在跑时「活跃中」，回合结束后「已完成」总结" />
+  <img src="assets/activity-capsule.png" width="30%" alt="活动胶囊：子智能体在跑时「活跃中」，点开是运行名册" />
+  &nbsp;
+  <img src="assets/turn-summary.png" width="30%" alt="回合结束后的「已完成」总结：本轮用量 + 已结束的子智能体 + 目录入口" />
 </p>
 
 A ZCode-style UI pack for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness):
@@ -14,9 +16,12 @@ a two-pane model picker with the thought-effort slider, the agent-team switch, Z
 permission modes, an animated status capsule row (live agents → turn summary), and a command
 directory — all pure client UI.
 
+> 配图由本插件以示例数据渲染，不含任何真实会话内容。
+
 > **ZCode 开源移植声明**：模型选择双栏面板、思考强度滑杆（渐变、气泡流动、档位圆点、白色滑块）、
-> 权限模式配色规则、子智能体头像九色板与脸部动作、状态胶囊及其出退场动效均改编自智谱开源的 ZCode
-> （[zai-org/ZCode](https://github.com/zai-org/ZCode)，Apache-2.0），详见 [NOTICE.md](NOTICE.md)。
+> 模型切换 Toast、权限模式配色规则、子智能体头像九色板与脸部动作、状态胶囊及其出退场动效均改编自
+> 智谱开源的 ZCode（[zai-org/ZCode](https://github.com/zai-org/ZCode)，Apache-2.0），
+> 详见 [NOTICE.md](NOTICE.md)。
 
 ## 功能
 
@@ -28,15 +33,16 @@ directory — all pure client UI.
   档位圆点、白色滑块；GLM FlashX / Highspeed 自动走蓝→紫变体
 - **拖动即所见**：拖动过程滑块完全跟手，松手才提交，面板保持打开方便比较档位；提交失败自动
   回弹并提示
+- **切换提示**：换模型后顶部居中弹出「已从 X 切换至 Y」，3 秒自动消失（ZCode 规格文案）
 - 底部同时提供**智能体团队协作**开关
 
 ### 状态胶囊行（替换输入框上方的内置待办面板）
 
 - 左侧**待办胶囊**：`处理中 2/5`，点开完整待办列表（进行中是旋转弧线，自动滚动定位）
 - **活动胶囊**只在有东西可看时出现（ZCode `ConversationStatusPanel` 的三态模型）：
-  - **活跃中 N**：有子智能体 / 后台任务 / 工作流在跑时出现，头像堆是运行中的子智能体
-    （活跃几个亮几个）；点开是运行名册——运行中的子智能体（耗时 + 停止）、后台任务、
-    运行中的命令，本轮已结束的成员，封顶 7 行不滚动
+  - **活跃中 N**：有子智能体 / 后台任务 / 工作流在跑时出现，头像堆是最多 3 枚运行中的子智能体
+    （超出部分不显示）；点开是运行名册——运行中的子智能体（耗时 + 停止）、后台任务、
+    运行中的命令全部列出，本轮已结束的成员补足到共 7 行，超出部分不渲染也不滚动
   - **已完成 N**：本轮会话结束后弹上来的总结——本轮用量小结、本轮已结束的子智能体与
     后台任务；有失败显示「失败 N」，只有被停掉的显示「已停止 N」。点开可回看
   - **什么都不画**：本轮没有活动就没有胶囊；下一次发送时总结自动清掉
@@ -61,12 +67,17 @@ composer 左下角的权限档位按当前模式着色，文字与图标同色�
 | 自动审查 | `#9e77ed` / `#a888f2` | ZCode 无对应彩色档，自定：`--color-terminal-bright-magenta` |
 
 宿主自定义的其他预设不着色；触发器本身仍是宿主组件，本插件只在同一选举格里以更优优先级
-包一层 `data-dsc-perm` 供 CSS 上色，出错即让位回宿主条目。
+包一层 `data-dsc-perm` 供 CSS 上色；本插件这一层出任何错都会让位，宿主触发器原样复位。
+
+<p>
+  <img src="assets/permission-modes.png" width="170" alt="四种权限模式的触发器配色：完全权限橙、工作区内修改蓝、仅可查看绿、自动审查紫（真机截图）" />
+</p>
 
 ### 对话流增强
 
 - **子智能体工具卡**：接管时间线里的 `subagent` / `subagent_fork` 卡片，头像 + 实时状态 + 计时。
-  派发那一刻卡片从下方 4px 浮现（ZCode `.wf-arrive`，200ms）；刷新页面加载的历史卡是完成态，不动画
+  派发那一刻卡片从下方 4px 浮现（ZCode `.wf-arrive`，200ms）；回执到达不等于干完——卡片跟着
+  子会话的真实运行状态走，停下了才换成完成态。刷新页面加载的历史卡是完成态，不动画
 - **回合触发标记**：团队消息、子智能体结算等触发徽标带上发送者的九色头像脸与会话名
 
 ### 一眼可辨的头像
@@ -88,63 +99,74 @@ composer 左下角的权限档位按当前模式着色，文字与图标同色�
 请用 plugin_manager 的 install_bundle 安装 https://github.com/DanMo661/DSH-Zui
 ```
 
-### 方式 B：`dsh` CLI（GitHub）
+### 方式 B：图形界面
+
+**插件管理 → 添加插件**，粘贴 Git 仓库地址、npm 包名或本地目录。
+
+### 方式 C：`dsh` 命令行（安装时提供了 `dsh` 命令的话）
 
 ```bash
+# GitHub 仓库
 dsh plugin --profile <你的 profile> add github:DanMo661/DSH-Zui
-```
-
-### 方式 C：`dsh` CLI（本地目录）
-
-```bash
+# 本地目录
 dsh plugin --profile <你的 profile> add link:<本目录的绝对路径>
 ```
 
+`dsh plugin` 后面就是 pnpm 的参数；Desktop 的 profile 名为 `desktop`，需要先打开过一次 DSH。
 安装后**重启 DSH**（Host 要加载新的 Loader 条目），再**刷新页面**。
-卸载：`dsh plugin --profile <你的 profile> remove dsh-pulse`（`dsh-pulse` 是本插件的安装标识/
-npm 包名，展示名为 DSH-Zui）。卸载或禁用后内置面板原样回来。
+
+卸载：**插件管理**里移除，或 `dsh plugin --profile <你的 profile> remove dsh-pulse`
+（`dsh-pulse` 是本插件的安装标识 / npm 包名，展示名为 DSH-Zui）。卸载或禁用后内置面板原样回来。
 
 ## 工作原理
 
-零构建、零依赖（只依赖 DSH 下发的 React；按官方插件规范不引入 Harness Client 包），Host 半边是
-空实现，全部功能在 `client.js`。
+零构建；运行时只依赖 DSH 下发的 React（声明为 `peerDependencies`，不需要自己安装），按官方插件
+规范不引入 Harness Client 包。Host 半边是空实现，全部功能在 `client.js`。
 
 | 接管点 | 机制 |
 | --- | --- |
 | 待办面板 | 内置待办面板注册在 list slot `conversation.input.dock`（id `todo`）；本插件用同一 id + 更低 priority 干净遮蔽，出错自动回退 |
 | 模型选择 | 接管 slot `conversation.input.model` 的座位选举（priority −2），复用宿主 `modelDirectories` 服务的同一份会话目录；接管失败时条目弃用，内置选择器顶回 |
-| 权限模式配色 | 在 slot `conversation.input.permission` 的同一选举格里以更优优先级胜出，原样渲染被遮蔽的宿主条目（透传它的 hook / select / locale），只套一层 `data-dsc-perm`；任何一步出错即让位 |
+| 权限模式配色 | 在 slot `conversation.input.permission` 的同一选举格里以更优优先级胜出，原样渲染被遮蔽的宿主条目（透传它的 hook / select / locale），只套一层 `data-dsc-perm`；出错即让位 |
 | 工具卡 / 触发标记 | keyed 接管 `tool.call.toolview` 的 `subagent` / `subagent_fork` 与 `conversation.chat.node` 的 `turn-trigger` |
 | 命令目录 | 折叠对话快照里的 `tool-call` 根节点（运行中 + 已完成），本地纯函数选择器，按快照身份缓存 |
 
 全部数据来自 DSH 现成的客户端标准来源，不新增 RPC，不碰模型上下文：待办
 （`useProjection("todos")`）、子智能体（`subagentCatalog` 投影 + `useSessions` 摘要）、
 运行状态与权限模式（`useSessionStatus`、`useProjection("permissions")`）、工作流（`workflow-run` 节点）、
-后台任务（`ctx.jobs`，可选）、模型目录（`ctx.modelDirectories`）。
+后台任务（`ctx.jobs`，可选）、模型目录（`ctx.modelDirectories`，可选）。
 「本轮账本」是页面级的内存状态：记下本轮用到的子智能体 / 后台任务 / 工作流，会话从空闲转为运行
 （下一次发送）时清零——对应 ZCode 的「已结束摘要保留到下次成功发送边界」。
-浮层定位在打开时实测一次并冻结，旧内核自动退回 JS 定位。
+浮层用 JS 实测定位：打开期间冻结水平位置与宽度，内容变高时底边仍贴着触发器；打开时焦点移入面板，
+关闭后还给触发器。
 
 ## 兼容性
 
 在 DeepSeek Harness **0.2.2-rc.5**（Desktop，Windows）上开发并实测；遮蔽机制与标准 props 自
-0.2.2-rc.1 起一致。停止子智能体优先走 `subagents.interruptByUser`（rc.5+），旧版自动退回
+0.2.2-rc.1 起一致。`jobs`、`modelDirectories`、`remote`、`sidebarRight` 都是可选服务：缺席的
+宿主上对应功能（后台任务名册、模型面板、停止子智能体、右侧边栏跳转）不出现或退回内置实现，
+其余部分照常。停止子智能体优先走 `subagents.interruptByUser`（rc.5+），旧版自动退回
 `interruptByParent`。
 
 ## 已知限制
 
 - **子智能体不区分「失败」和「被取消」**：投影只提供上一轮是否正常完成，两类都显示为「已结束」，
   总结里计入「已停止」
-- **名册封顶 7 行**：更早的已结束成员收进子智能体目录（数据不丢）
+- **运行中的成员不封顶**：名册只在「已结束」上有名额（补足到共 7 行）；同时在跑的成员再多也全部列出
+- **头像最多 3 枚**：更多的运行中子智能体不进头像堆，也没有溢出计数
 - **命令目录只列最近 7 条**：更早的命令暂不入册
-- **Goal 条不在同一行**：自带的目标条（`/goal`）仍在胶囊行下方
 - **目录入口随胶囊出现**：本轮没有活动时胶囊不画，三个目录要等胶囊下次出现（有活动或在总结态）才能进
-- **本轮账本是页面级的**：刷新页面后账本清空，上一轮的总结不再出现；切走再切回会话仍保留
+- **本轮账本是页面级的**：刷新页面后账本清空，上一轮的总结不再出现；切走再切回会话，只要离开期间
+  没有新的子智能体 / 任务出现，总结仍保留
+- **触发标记的时间格式在加载时取定**：运行中切换 DSH 语言后，其余文案跟着语言即时切换，
+  只有回合触发徽标上的时间要刷新后才换成新格式
+- **超时后被「提升」为后台的前台命令**：结算 5 秒后才计入活动（给任务行留出比工具结果晚结的余量）
+- **Goal 条不在同一行**：自带的目标条（`/goal`）仍在胶囊行下方
 
 ## 许可与致谢
 
 MIT，见 [LICENSE](LICENSE)。
 
-模型选择双栏面板、思考强度滑杆（含渐变/气泡/档位动画）、权限模式配色规则、子智能体头像九色板与
-脸部动作、状态胶囊及其出退场动效的视觉设计改编自 ZCode（[zai-org/ZCode](https://github.com/zai-org/ZCode)，
-Apache-2.0），详见 [NOTICE.md](NOTICE.md)。
+模型选择双栏面板、思考强度滑杆（含渐变/气泡/档位动画）、模型切换 Toast、权限模式配色规则、
+子智能体头像九色板与脸部动作、状态胶囊及其出退场动效的视觉设计改编自 ZCode
+（[zai-org/ZCode](https://github.com/zai-org/ZCode)，Apache-2.0），详见 [NOTICE.md](NOTICE.md)。

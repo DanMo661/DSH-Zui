@@ -51,7 +51,7 @@
   const FEEDBACK_MS = 3000;
   /** 停止请求成功后，按钮最多保持「停止中」这么久。 */
   const STOP_WAIT_MS = 10000;
-  /** 错误边界捕获后，隔这么久自动重试真实 UI（仍崩再闩）。 */
+  /** 错误边界捕获后，隔这么久自动重试真实 UI（每次崩溃后都重试，不设闩）。 */
   const RECOVERY_MS = 8000;
   const EMPTY = [];
 
@@ -61,6 +61,7 @@
       'todo.pending': '待处理',
       'todo.completed': '已完成',
       'todo.title': '待办事项',
+      'todo.aria': '待办事项：{label} {counter}',
       'todo.empty': '暂无待办',
       'activity.running': '活跃中',
       'model.switched': '已从 {from} 切换至 {to}',
@@ -68,7 +69,9 @@
       'activity.stopped': '已停止',
       'activity.failed': '失败',
       'activity.title': '智能体活动',
+      'activity.aria': '智能体活动：{label} {count}',
       'activity.summaryTitle': '本轮活动总结',
+      'fallback.label': '状态胶囊显示失败，正在自动重试',
       'agent.running': '运行中',
       'agent.done': '已完成',
       'agent.ended': '已结束',
@@ -76,7 +79,8 @@
       'summary.counts': '本轮共用了：子智能体 {agents} · 后台任务 {jobs} · 工作流 {flows}',
       'tool.title': '子智能体',
       'tool.running': '运行中',
-      'agent.open': '打开子智能体会话',
+      'tool.started': '已启动',
+      'agent.openFor': '打开子智能体会话：{name}',
       'agent.stop': '停止',
       'agent.stopFailed': '停止失败',
       'mode.one-shot': '一次性',
@@ -90,6 +94,7 @@
       'directory.back': '返回',
       'directory.loading': '正在加载…',
       'directory.empty': '这里还没有子智能体',
+      'directory.emptyCommands': '还没有运行过命令',
       'job.stop': '停止',
       'job.confirmStop': '确认停止',
       'job.stopFailed': '停止失败',
@@ -112,14 +117,12 @@
       'model.listLoading': '正在刷新模型列表…',
       'model.retry': '重试',
       'model.empty': '暂无可用模型',
-      'model.searchPlaceholder': '搜索模型…',
-      'model.searchEmpty': '没有匹配的模型。',
-      'model.noEfforts': '当前模型未提供推理等级。',
       'model.error': '模型操作失败：{message}',
       'model.sessionInUse': '当前会话已被占用，可能是其他正在运行的 DSH 导致的，请退出其他正在运行的 DSH 后重试。',
       'model.accountProvider': 'DeepSeek 账号',
       'model.count': '{count} 个模型',
       'model.providers': '模型服务',
+      'model.models': '模型',
       'team.toggle': '启用智能体团队协作',
       'trigger.request': '收到执行请求',
       'trigger.continue': '收到继续请求',
@@ -138,13 +141,13 @@
       'trigger.plugin': '插件唤醒',
       'trigger.github': 'GitHub 触发',
       'trigger.webhook': 'Webhook 触发',
-      'refresh.title': '刷新页面（插件或样式没同步时点这里）',
     },
     en: {
       'todo.running': 'In progress',
       'todo.pending': 'To do',
       'todo.completed': 'Done',
       'todo.title': 'Tasks',
+      'todo.aria': 'Tasks: {label} {counter}',
       'todo.empty': 'No to-dos yet',
       'activity.running': 'Active',
       'model.switched': 'Switched from {from} to {to}',
@@ -152,7 +155,9 @@
       'activity.stopped': 'Stopped',
       'activity.failed': 'Failed',
       'activity.title': 'Agent activity',
+      'activity.aria': 'Agent activity: {label} {count}',
       'activity.summaryTitle': 'Turn summary',
+      'fallback.label': 'Status capsules failed to render; retrying automatically',
       'agent.running': 'Running',
       'agent.done': 'Completed',
       'agent.ended': 'Ended',
@@ -160,7 +165,8 @@
       'summary.counts': 'Used this turn: {agents} subagents · {jobs} background jobs · {flows} workflows',
       'tool.title': 'Subagent',
       'tool.running': 'Running',
-      'agent.open': 'Open subagent session',
+      'tool.started': 'Started',
+      'agent.openFor': 'Open subagent session: {name}',
       'agent.stop': 'Stop',
       'agent.stopFailed': 'Stop failed',
       'mode.one-shot': 'one-shot',
@@ -174,6 +180,7 @@
       'directory.back': 'Back',
       'directory.loading': 'Loading…',
       'directory.empty': 'No subagents yet',
+      'directory.emptyCommands': 'No commands yet',
       'job.stop': 'Stop',
       'job.confirmStop': 'Confirm stop',
       'job.stopFailed': 'Stop failed',
@@ -196,14 +203,12 @@
       'model.listLoading': 'Refreshing model list…',
       'model.retry': 'Retry',
       'model.empty': 'No models available.',
-      'model.searchPlaceholder': 'Search models…',
-      'model.searchEmpty': 'No matching models.',
-      'model.noEfforts': 'This model provides no reasoning effort levels.',
       'model.error': 'Model action failed: {message}',
       'model.sessionInUse': 'This session is already in use. Quit other running DSH instances and try again.',
       'model.accountProvider': 'DeepSeek Account',
       'model.count': '{count} models',
       'model.providers': 'Providers',
+      'model.models': 'Models',
       'team.toggle': 'Enable agent team collaboration',
       'trigger.request': 'Received a run request',
       'trigger.continue': 'Received a continue request',
@@ -222,7 +227,6 @@
       'trigger.plugin': 'Plugin woke the session',
       'trigger.github': 'GitHub trigger',
       'trigger.webhook': 'Webhook trigger',
-      'refresh.title': 'Refresh page (use this when the plugin or styles look stale)',
     },
   };
 
@@ -245,7 +249,7 @@
     '@keyframes dsc-arrive{from{opacity:0;transform:translateY(4px)}}',
     '@media (prefers-reduced-motion:reduce){.dsc-arrive{animation:none}}',
     // ---- 胶囊 ----
-    '.dsc-capsule{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;min-width:0;max-width:100%;padding:0 10px 0 8px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .12s ease,border-color .12s ease;anchor-name:var(--dsc-anchor)}',
+    '.dsc-capsule{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;min-width:0;max-width:100%;padding:0 10px 0 8px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .12s ease,border-color .12s ease}',
     '@media(hover:hover){.dsc-capsule:hover{border-color:var(--dsw-alias-border-l3);--dsc-face-ring:var(--dsw-alias-interactive-bg-hover)}}',
     '.dsc-capsule[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);--dsc-face-ring:var(--dsw-alias-interactive-bg-hover)}',
     '.dsc-capsule-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:auto;min-width:16px;height:16px;color:var(--dsw-alias-label-secondary)}',
@@ -256,24 +260,23 @@
     // ---- 头像堆叠 ----
     // width:auto + justify-content:flex-start 是必须的：堆叠元素同时带着
     // .dsc-capsule-icon 的 width:16px/justify-content:center，会把 40~60px 的头像
-    // 行居中溢出 16px 盒子，左半直接逃出胶囊左缘（子代理超过 3 个、溢出指示器
-    // 出现时最明显——已踩坑）。
+    // 行居中溢出 16px 盒子，左半直接逃出胶囊左缘（头像堆到 2~3 枚时最明显——已踩坑）。
+    // 头像最多 MAX_AVATARS 枚，超出部分不显示、也没有溢出指示器。
     '.dsc-stack{display:inline-flex;align-items:center;height:16px;width:auto;justify-content:flex-start}',
     '.dsc-stack-slot{position:relative;flex:none;width:12px;height:16px}',
     '.dsc-stack-slot:last-child{width:16px}',
     '.dsc-stack-slot>.dsc-face{position:absolute;left:0;top:0}',
-    '.dsc-more{flex:none;margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:5px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}',
     // ---- 瓦片脸动作（ZCode .wf-face 原样移植，只换前缀）----
     // 机身永远静止，动作只作用于眼睛：.dsc-face-eyes 负责左右巡视（360ms 过渡），
     // .dsc-face-bounce 负责跳 / 浮 / 抖，.dsc-face-lids 负责眨眼与换表情（纵向压扁），
     // .dsc-face-closed 在闭眼那一瞬画横胶囊，避免圆角被压成细线。
-    // 表情由 data-expression 决定：同一组里七套眼睛只显示匹配的那一套。
+    // 表情由 data-expression 决定：同一组里五套眼睛只显示匹配的那一套。
     '.dsc-face{--dsc-face-eye:rgba(255,255,255,.94);--dsc-face-ring:var(--dsw-specific-menu);--dsc-face-x:0px;--dsc-face-y:0px;display:block;flex:none;overflow:visible}',
     '.dsc-face-eyes{transform:translate(var(--dsc-face-x),var(--dsc-face-y));transition:transform 360ms ease-in-out}',
     '.dsc-face-bounce{transform-origin:10px 10px}',
     '.dsc-face-lids{transform-box:fill-box;transform-origin:center}',
     '.dsc-face [data-eye-expression]{display:none}',
-    '.dsc-face[data-expression=dots] [data-eye-expression=dots],.dsc-face[data-expression=pill] [data-eye-expression=pill],.dsc-face[data-expression=happy] [data-eye-expression=happy],.dsc-face[data-expression=sleepy] [data-eye-expression=sleepy],.dsc-face[data-expression=focused] [data-eye-expression=focused],.dsc-face[data-expression=sad] [data-eye-expression=sad],.dsc-face[data-expression=confused] [data-eye-expression=confused]{display:inline}',
+    '.dsc-face[data-expression=dots] [data-eye-expression=dots],.dsc-face[data-expression=pill] [data-eye-expression=pill],.dsc-face[data-expression=happy] [data-eye-expression=happy],.dsc-face[data-expression=focused] [data-eye-expression=focused],.dsc-face[data-expression=confused] [data-eye-expression=confused]{display:inline}',
     '.dsc-face[data-motion=blink] .dsc-face-lids{animation:dsc-face-blink var(--dsc-face-blink-time,230ms) ease-in-out var(--dsc-face-blinks,2)}',
     '.dsc-face[data-motion=morph] .dsc-face-lids{animation:dsc-face-morph 180ms ease-in-out}',
     '.dsc-face[data-motion=hop] .dsc-face-bounce{animation:dsc-face-hop 240ms ease-in-out var(--dsc-face-hops,2)}',
@@ -296,15 +299,10 @@
     // 等待中（还没跑过）的脸压暗一点，和正在跑的区分开。
     '.dsc-face[data-state=idle]{opacity:.82}',
     '@media (prefers-reduced-motion:reduce){.dsc-face [data-eye-expression=dots] circle,.dsc-face-body,.dsc-face-lids,.dsc-face-closed,.dsc-face-eyes,.dsc-face-bounce{animation:none;transition:none}}',
-    // ---- 浮层：portal 到 body，CSS 锚点定位（与 DSH 自带菜单同一机制）----
-    // 触发胶囊带 --dsc-anchor 变量（CSS 里展开为 anchor-name），portal 出来的面板带
-    // position-anchor，用 left:anchor(center) + translate:-50% 把面板水平居中在胶囊
-    // 正上方。right/justify-self 显式写成 auto/normal：万一页面上残留旧版本样式表
-    // （HMR 重建累积），旧规则的 right:anchor(right)、justify-self:anchor-center 会
-    // 与新规则合并成「锚点居中后再平移半个宽度」的错误级联，把面板推离胶囊——已踩坑。
-    // 浮层定位：开面板时用 JS 实测一次并永久冻结（见 fallbackAnchoredPosition 的 freeze）；
-    // 真没居中就整体切到 JS 定位。不支持锚点定位的旧内核直接走 JS 兜底（见 Popover）。
-    '.dsc-popover{z-index:1100;box-sizing:border-box;position:fixed;position-anchor:var(--dsc-anchor);bottom:calc(anchor(top) + 8px);left:anchor(center);right:auto;justify-self:normal;translate:-50% 0;width:fit-content;min-width:min(280px,100vw - 24px);max-width:min(340px,100vw - 24px);max-height:min(60dvh,calc(100dvh - 128px));overflow:hidden auto;padding:6px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
+    // ---- 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition），left/top 走内联样式 ----
+    '.dsc-popover{z-index:1100;box-sizing:border-box;position:fixed;width:fit-content;min-width:min(280px,100vw - 24px);max-width:min(340px,100vw - 24px);max-height:min(60dvh,calc(100dvh - 128px));overflow:hidden auto;padding:6px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
+    // 面板打开时接手焦点（键盘可达），它自己不画焦点环——焦点环留给面板里的条目。
+    '.dsc-popover:focus{outline:none}',
     '.dsc-head{display:flex;align-items:center;gap:6px;min-height:32px;padding:2px 4px 6px 2px;font-weight:500;color:var(--dsw-alias-label-primary)}',
     '.dsc-back{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
     '@media(hover:hover){.dsc-back:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}',
@@ -385,12 +383,10 @@
     '.dsc-modelpop-main .dsc-mrow{width:auto}',
     '.dsc-mrow{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
     '@media(hover:hover){.dsc-mrow:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
-    '.dsc-mrow[aria-checked=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
+    '.dsc-mrow[aria-checked=true],.dsc-mrow[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
     '.dsc-mrow[disabled]{opacity:.55;cursor:default}',
     '.dsc-mrow-copy{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden}',
     '.dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.dsc-mrow-count{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:14px}',
-    '.dsc-mrow-copy .dsc-mrow-count{margin-left:auto}',
     '.dsc-mrow-check{flex:none;display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;color:var(--dsw-alias-state-success-primary)}',
     '.dsc-mrow-check svg{width:14px;height:14px}',
     '.dsc-badge{flex:none;display:inline-flex;align-items:center;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:400;line-height:18px}',
@@ -434,10 +430,6 @@
     '.dsc-trigger-chevron svg{transition:transform .15s ease}',
     '.dsc-trigger-chevron[data-open] svg{transform:rotate(90deg)}',
     '.dsc-trigger-body{margin:0 0 2px 26px;padding:6px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;font-family:var(--dsw-font-family,inherit)}',
-    // ---- 替换 composer 自带的模型座位：宿主触发按钮带内联变量 --dsh-model-anchor，
-    // ---- 以它为稳定选择器；仅当本插件的 dock 模型胶囊已挂载（body 标记类）时隐藏，
-    // ---- 插件不在/卸载后原版座位自动恢复，功能不丢。
-    'body.dsc-has-model-picker button[style*="--dsh-model-anchor"]{display:none !important}',
     // ---- 权限模式触发器配色（ZCode chat-input-toolbar/display.tsx）----
     // ZCode 规则：高权限档（full-access / yolo / bypassPermissions）的文字与图标**持续**保持
     // warning 色，hover 与展开都不回退；guarded 档用 icon-blue；其余档默认色。
@@ -486,8 +478,10 @@
     '.dsc-slider-range{position:absolute;inset:0;margin:0;width:100%;height:100%;appearance:none;-webkit-appearance:none;background:transparent;outline:none;cursor:pointer}',
     '.dsc-slider-range::-webkit-slider-runnable-track{height:28px;background:transparent}',
     '.dsc-slider-range::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:22px;height:22px;margin-top:3px;border:0;border-radius:50%;background:transparent}',
-    '.dsc-slider:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
+    // 键盘焦点环：真正可聚焦的是里面的 range 输入（它自己 outline:none），环画在容器上。
+    '.dsc-slider:has(.dsc-slider-range:focus-visible){outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:2px}',
     '@media (prefers-reduced-motion:reduce){.dsc-slider-bubbles{display:none}.dsc-slider-fill,.dsc-slider-fill::before,.dsc-slider-thumb,.dsc-slider-stop{transition:none}}',
+    '@media (prefers-reduced-motion:reduce){.dsc-switch,.dsc-switch-knob,.dsc-chevron svg,.dsc-toolcard-chevron svg,.dsc-trigger-chevron svg{transition:none}}',
     // ---- 团队协作开关行（面板底部，推理等级之下）----
     '.dsc-teamrow{flex:none;display:flex;align-items:center;gap:8px;min-width:0;margin-top:3px;padding:6px 6px 0;border-top:0.5px solid var(--dsw-alias-border-l1)}',
     '.dsc-teamrow-label{flex:1;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary)}',
@@ -511,12 +505,7 @@
       const ReactDOM = require('react-dom');
       const { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, useSyncExternalStore } = React;
 
-      /**
-       * 浮层定位优先走 CSS 锚点定位（DSH 自带菜单同一机制，见 .dsc-popover 规则），
-       * 极旧内核不支持时回退到 JS 定位。按官方文档要求不引入 Harness Client 包：
-       * 外点关闭、Escape 与状态灯在本插件内自行实现。
-       */
-      const CSS_ANCHOR = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('anchor-name: --dsc-x');
+      // 按官方插件规范不引入 Harness Client 包：外点关闭、Escape、浮层定位与焦点管理都在本插件内实现。
 
       // ------------------------------------------------------------------
       // 纯函数：文案、时长、数据归类
@@ -532,6 +521,11 @@
       }
 
       /** 优先用 DSH locale 绑定的 `t`，缺失时回退到内置词典；两种来源都补一次 `{name}` 插值。 */
+      /** DSH 语言 → BCP 47 标签：日期时间格式化跟着界面语言走，而不是浏览器 locale。 */
+      function localeOf(lang) {
+        return lang === 'zh' ? 'zh-CN' : 'en-US';
+      }
+
       function makeT(t, lang) {
         const dict = DICTS[lang] || DICTS.zh;
         return function tt(key, params) {
@@ -633,6 +627,22 @@
 
       const normalizeText = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
+      /** 工具调用结算后，它的任务行再过多久还没结，就不算那次调用的了（见 isForegroundJob）。 */
+      const FOREGROUND_GRACE_MS = 5000;
+
+      /**
+       * 这条在跑的任务是不是某次前台 shell 调用留下的。宿主把前台调用也登记成任务（label = 命令），
+       * 工具调用结算后任务行还要再过一小会儿才结——所以除了还开着的调用，也对「刚结算不久」的调用：
+       * 结算时刻不能早于任务的开始时刻（同一命令之后另起的后台任务开始得更晚，不算）。
+       * 结算超过 FOREGROUND_GRACE_MS 还在跑的，是超时后被提升为后台的同一个任务，照常算活动。
+       */
+      function isForegroundJob(job, calls, now) {
+        const at = calls.get(normalizeText(job.label));
+        if (at === undefined) return false;
+        if (at === Infinity) return true;
+        return now - at < FOREGROUND_GRACE_MS && (typeof job.startedAt !== 'number' || at >= job.startedAt - 1000);
+      }
+
       /** 胶囊里的头像名额：先给运行中，其次已完成，再按创建时间新→旧；展示时已完成的在左。 */
       function pickAvatars(children) {
         const rank = (agent) => (agent.running ? 0 : agent.state === 'done' ? 1 : 2);
@@ -653,7 +663,8 @@
 
       const agentKey = (agent) => 'agent:' + agent.id;
       const jobKey = (job) => 'job:' + String(job.id);
-      const runKey = (index) => 'wf:' + index;
+      /** 工作流按对话节点 key 记账（数组下标会随节点增删漂移，串到别的 run 上）。 */
+      const runKey = (key) => 'wf:' + String(key);
 
       /**
        * 每个会话一本「本轮账本」，跨 dock 重挂（切走再切回会话）保留，页面刷新即清空。
@@ -665,23 +676,42 @@
       function ledgerOf(sessionId) {
         let ledger = TURN_LEDGER ? TURN_LEDGER.get(sessionId) : undefined;
         if (!ledger) {
-          ledger = { ids: new Set(), lastIdleAt: 0, since: 0, wasRunning: undefined };
+          ledger = { ids: new Set(), lastIdleAt: 0, since: 0, seenAt: 0, wasRunning: undefined };
           if (TURN_LEDGER) TURN_LEDGER.set(sessionId, ledger);
         }
         return ledger;
       }
 
       /**
-       * 渲染期只做单调的「记下在跑的东西」（幂等，重放安全）；清零放在提交之后，
+       * 切走再切回时对一次账：离开期间若跑过新回合（出现了上次离开之后创建的子智能体 /
+       * 后台任务），旧总结作废，账本从「最后一次看见」的时刻重新起算——否则无人值守的
+       * 那一轮会和更早的总结并成一份「已完成 N」。每个会话挂载时执行一次（幂等）。
+       */
+      function rejoinLedger(ledger, agents, settledJobs) {
+        if (!ledger.seenAt) return;
+        const away = ledger.seenAt;
+        const newer = (time) => typeof time === 'number' && time > away;
+        if (!agents.some((agent) => newer(agent.createdAt)) && !settledJobs.some((job) => newer(job.startedAt))) return;
+        ledger.ids.clear();
+        ledger.since = away;
+        // 离开期间起落的后台任务没机会被看见在跑，按开始时间补记进这一轮。
+        for (const job of settledJobs) if (newer(job.startedAt)) ledger.ids.add(jobKey(job));
+      }
+
+      /**
+       * 渲染期做的是单调的「记下在跑的东西」：同一输入重放只会多记一遍同样的 id，不会崩；
+       * 但它不是事务性的（并发渲染里被丢弃的那一次同样会写账）。清零放在提交之后，
        * 这样新一轮的第一个提交帧不会读到被清了一半的账本。
        */
-      function useTurnLedger(sessionId, sessionRunning, agents, jobs, runs) {
+      function useTurnLedger(sessionId, sessionRunning, agents, jobs, settledJobs, runs) {
         const ledger = ledgerOf(sessionId);
+        // useState 只取它的「每次挂载只执行一次」语义。
+        useState(() => rejoinLedger(ledger, agents, settledJobs));
         const record = () => {
           for (const agent of agents) if (agent.running) ledger.ids.add(agentKey(agent));
           for (const job of jobs) ledger.ids.add(jobKey(job));
           runs.forEach((run, index) => {
-            if (run.status === 'running') ledger.ids.add(runKey(index));
+            if (run.status === 'running') ledger.ids.add(runKey(run.key ?? index));
           });
           // 起跑后两帧之间就跑完的极短子智能体：按创建时间补记（只在亲眼看到回合起点时启用）。
           if (ledger.since > 0) {
@@ -689,6 +719,7 @@
           }
         };
         record();
+        ledger.seenAt = Date.now();
         ledger.lastIdleAt = sessionRunning ? ledger.lastIdleAt : Date.now();
         useEffect(() => {
           const was = ledger.wasRunning;
@@ -704,6 +735,7 @@
         return ledger;
       }
 
+      // 结束态 → ZCode 的 ActivityResult；未知状态按「已停止」计，不默认当成功。
       const JOB_RESULT = { completed: 'completed', killed: 'stopped', failed: 'failed' };
       const WORKFLOW_RESULT = { completed: 'completed', cancelled: 'stopped', failed: 'failed', interrupted: 'stopped' };
 
@@ -724,12 +756,12 @@
         const known = (key) => ledger.ids.has(key);
         const endedAgents = agents.filter((agent) => !agent.running && agent.state !== 'idle' && known(agentKey(agent)));
         const endedJobs = settledJobs.filter((job) => known(jobKey(job)));
-        const endedRuns = workflowRuns.filter((run, index) => run.status !== 'running' && known(runKey(index)));
+        const endedRuns = workflowRuns.filter((run, index) => run.status !== 'running' && known(runKey(run.key ?? index)));
         const results = [
           // 子智能体只有「正常收尾 / 没正常收尾」两种事实，归到 completed / stopped。
           ...endedAgents.map((agent) => (agent.state === 'done' ? 'completed' : 'stopped')),
-          ...endedJobs.map((job) => JOB_RESULT[job.status] ?? 'completed'),
-          ...endedRuns.map((run) => WORKFLOW_RESULT[run.status] ?? 'completed'),
+          ...endedJobs.map((job) => JOB_RESULT[job.status] ?? 'stopped'),
+          ...endedRuns.map((run) => WORKFLOW_RESULT[run.status] ?? 'stopped'),
         ];
         const failedCount = results.filter((result) => result === 'failed').length;
         const completedCount = results.filter((result) => result === 'completed').length;
@@ -835,7 +867,8 @@
             const node = nodes.get(key);
             if (node?.kind === 'workflow-run' && node.data) {
               if (runs === EMPTY) runs = [];
-              runs.push(node.data);
+              // 带上节点 key：账本按它记账，不受数组下标漂移影响。
+              runs.push({ ...node.data, key });
             }
           }
         }
@@ -853,11 +886,14 @@
         const name = typeof call.name === 'string' && call.name !== '' ? call.name : 'tool';
         let raw = typeof call.argsRaw === 'string' ? call.argsRaw : (typeof call.arguments === 'string' ? call.arguments : '');
         let detail = '';
+        let background = false;
         if (raw !== '') {
           try {
             const parsed = JSON.parse(raw);
             if (typeof parsed === 'string') detail = parsed;
             else if (parsed && typeof parsed === 'object') {
+              // run_in_background: true 的调用立刻返回任务 id，任务此后在后台跑（宿主同款判定 isBackgroundShellCall）。
+              background = parsed.run_in_background === true;
               const hit = parsed.command ?? parsed.cmd ?? parsed.prompt ?? parsed.description ?? parsed.path ?? parsed.file_path ?? parsed.pattern ?? parsed.query;
               if (typeof hit === 'string') detail = hit;
               else if (parsed.arguments && typeof parsed.arguments === 'object') {
@@ -871,7 +907,9 @@
         }
         const command = detail.replace(/\s+/g, ' ').trim();
         // command 保留全文：任务名册里前台 shell 调用的任务 label 就是这条命令，用来把它从活动里剔除。
-        return { id: String(key), name, running, detail: command.slice(0, 90), command };
+        // time：根工具调用结算的时刻，用来判断一条还在跑的任务是不是那次调用留下的（见 isForegroundJob）。
+        const time = running ? undefined : (typeof root.time === 'number' ? root.time : typeof root.callTime === 'number' ? root.callTime : undefined);
+        return { id: String(key), name, running, detail: command.slice(0, 90), command, time, background };
       }
 
       /** 对话快照里的根工具调用（运行命令）：运行中 + 已完成的按时间顺序。按快照身份缓存。 */
@@ -960,31 +998,36 @@
       // （测量锚点与面板矩形，跟随滚动 / 缩放，约束在视口内）。
       // ------------------------------------------------------------------
 
-      function fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled, freeze }) {
+      /**
+       * 浮层定位：面板水平居中在触发器上方，底边离触发器 8px，约束在视口内。
+       * `freeze`（面板打开期间恒为 true）冻结的是**水平位置**——触发器文字长短、提交 busy、
+       * 内容增删都不会让已打开的面板左右挪动（用户反馈的「震」由此而来）；
+       * 垂直位置始终跟随：内容变高（切到目录视图、展开分支）时底边仍贴着触发器，
+       * 不会往下盖住胶囊和输入框。
+       */
+      function useAnchoredPosition({ open, anchorRef, panelRef, enabled, freeze }) {
         const [position, setPosition] = useState(null);
         useLayoutEffect(() => {
           if (!open || !enabled) {
             setPosition(null);
             return undefined;
           }
+          let frozenLeft = null;
           const place = () => {
             const anchor = anchorRef.current?.getBoundingClientRect();
             const panel = panelRef.current;
             if (!anchor || !panel) return;
             const margin = 12;
             const width = panel.offsetWidth;
-            // 水平：面板中心对齐胶囊中心，再约束在视口内；垂直：底边悬在胶囊上方 8px。
             const idealLeft = anchor.left + anchor.width / 2 - width / 2;
-            const left = Math.max(margin, Math.min(idealLeft, window.innerWidth - margin - width));
+            const clamped = Math.max(margin, Math.min(idealLeft, window.innerWidth - margin - width));
+            const left = freeze && frozenLeft !== null ? frozenLeft : clamped;
+            frozenLeft = left;
             const top = Math.max(margin, anchor.top - 8 - panel.offsetHeight);
             setPosition((current) => (current && current.left === left && current.top === top ? current : { left, top }));
           };
           place();
-          // 位置冻结：开面板时定位一次就不再跟随——触发器文字长短、提交 busy、内容
-          // 增删都不会挪动已打开的面板（用户反馈的「震」由此而来）。
-          if (freeze) return undefined;
-          // 内容增删（子代理完成、行数变化）会改面板宽度，头像增删会改胶囊宽度，
-          // 都用 RO 重新落位。
+          // 内容增删改面板高度，输入区行数变化挪动触发器：都重新落位（水平冻结时只有垂直会动）。
           const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
           if (observer && panelRef.current) observer.observe(panelRef.current);
           if (observer && anchorRef.current) observer.observe(anchorRef.current);
@@ -1031,19 +1074,7 @@
           return svg({ ...STROKE }, [h('path', { key: 'p', d: 'M1.8 8.4h2.9l1.7-4.4 2.6 8 1.9-4.2 1 1.2h2.3' })]);
         },
         /** 芯片（模型选择座位）。 */
-        chip() {
-          return svg({ ...STROKE }, [
-            h('rect', { key: 'r', x: 4.4, y: 4.4, width: 7.2, height: 7.2, rx: 1.6 }),
-            h('path', { key: 'pins', d: 'M6.3 1.8v2.6M9.7 1.8v2.6M6.3 11.6v2.6M9.7 11.6v2.6M1.8 6.3h2.6M1.8 9.7h2.6M11.6 6.3h2.6M11.6 9.7h2.6' }),
-          ]);
-        },
         /** 循环箭头（刷新页面）。 */
-        refresh() {
-          return svg({ ...STROKE }, [
-            h('path', { key: 'arc', d: 'M13.3 8.2A5.3 5.3 0 1 1 11.4 4.2' }),
-            h('path', { key: 'tip', d: 'M11.7 1.5l-.3 2.9 2.9.3' }),
-          ]);
-        },
         terminal() {
           return svg({ ...STROKE }, [
             h('rect', { key: 'r', x: 2, y: 3, width: 12, height: 10, rx: 2 }),
@@ -1070,9 +1101,6 @@
         },
         stop() {
           return svg({ width: 12, height: 12 }, [h('rect', { key: 'r', x: 3, y: 3, width: 10, height: 10, rx: 2.5, fill: 'currentColor' })]);
-        },
-        dots() {
-          return svg({ width: 12, height: 12, fill: 'currentColor' }, [4, 8, 12].map((cx) => h('circle', { key: cx, cx, cy: 8, r: 1.4 })));
         },
       };
 
@@ -1244,7 +1272,7 @@
         };
       }
 
-      /** 七套眼睛里当前表情那一套由 CSS 显示（.dsc-face [data-eye-expression]{display:none}）。 */
+      /** 五套眼睛里当前表情那一套由 CSS 显示（.dsc-face [data-eye-expression]{display:none}）。 */
       const FACE_EYES = {
         dots: [5, 10, 15].map((cx) => h('circle', { key: cx, cx, cy: 10, r: 1.5 })),
         pill: [7, 13].map((x) => h('rect', { key: x, x, y: 6, width: 4, height: 6, rx: 2 })),
@@ -1364,10 +1392,9 @@
       // ------------------------------------------------------------------
 
       /**
-       * 浮层：portal 到 body。开面板的瞬间定位一次并**永久冻结**（位置和宽度在打开
-       * 期间都不再跟随触发器/内容变化）——换模型、提交 busy 都不会让已打开的面板
-       * 挪动一像素；用户外点或 Escape 关闭。Escape 在这里被吃掉，不会成为
-       * 「Esc Esc 停止」序列的第一击。
+       * 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition）。打开期间冻结面板宽度与
+       * 水平位置——换模型、提交 busy 都不会让已打开的面板左右挪动；内容变高时底边仍贴着
+       * 触发器。用户外点或 Escape 关闭。Escape 在这里被吃掉，不会成为「Esc Esc 停止」序列的第一击。
        */
       function Popover({ open, anchorRef, onClose, label, wide, children }) {
         const panelRef = useRef(null);
@@ -1384,7 +1411,7 @@
           });
           return () => cancelAnimationFrame(raf);
         }, [open]);
-        const position = fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled: open, freeze: true });
+        const position = useAnchoredPosition({ open, anchorRef, panelRef, enabled: open, freeze: true });
         useEffect(() => {
           if (!open) return undefined;
           const onKey = (event) => {
@@ -1403,17 +1430,42 @@
             document.removeEventListener('pointerdown', onPointer, true);
           };
         }, [open, onClose, anchorRef]);
+        // 焦点管理，拆成两段：
+        // ① 打开且面板可见后（首帧位置未定、是 visibility:hidden，聚焦无效），若焦点在触发器上就移进面板；
+        const focusMoved = useRef(false);
+        useEffect(() => {
+          if (!open) {
+            focusMoved.current = false;
+            return undefined;
+          }
+          const opener = anchorRef.current;
+          const panel = panelRef.current;
+          if (position && !focusMoved.current && panel && opener && opener.contains(document.activeElement)) {
+            focusMoved.current = true;
+            panel.focus();
+          }
+          return undefined;
+        }, [open, position, anchorRef]);
+        // ② 关闭时只要焦点还在面板里（或落回 body），还给触发器。只跟随 open，不跟随 position——
+        //    否则位置每次重算都会把焦点从面板里的条目上抢走。
+        useEffect(() => {
+          if (!open) return undefined;
+          const opener = anchorRef.current;
+          return () => {
+            const active = document.activeElement;
+            if (opener && typeof opener.focus === 'function' && (!active || active === document.body || panelRef.current?.contains(active))) opener.focus();
+          };
+        }, [open, anchorRef]);
         if (!open) return null;
-        // 位置冻结：left/top 用开面板时算好的值，显式清掉 CSS 里的 bottom/translate/anchor。
-        const style = { ...(position || { visibility: 'hidden', left: 0, top: 0 }), bottom: 'auto', translate: 'none' };
+        const style = position || { visibility: 'hidden', left: 0, top: 0 };
         if (pinnedWidth !== null) style.width = pinnedWidth + 'px';
         return ReactDOM.createPortal(
-          h('div', { ref: panelRef, className: cls('dsc-popover', wide && 'dsc-popover--wide'), role: 'dialog', 'aria-label': label, 'data-window-drag-exclude': '', style }, children),
+          h('div', { ref: panelRef, className: cls('dsc-popover', wide && 'dsc-popover--wide'), role: 'dialog', 'aria-label': label, tabIndex: -1, 'data-window-drag-exclude': '', style }, children),
           document.body,
         );
       }
 
-      function Capsule({ anchorRef, open, onToggle, label, title, icon, text, count, anchorName, ...rest }) {
+      function Capsule({ anchorRef, open, onToggle, label, title, icon, text, count, ...rest }) {
         return h(
           'button',
           {
@@ -1426,7 +1478,6 @@
             'aria-label': label,
             title,
             onClick: onToggle,
-            style: { '--dsc-anchor': anchorName },
           },
           h('span', { key: 'icon', className: 'dsc-capsule-icon' }, icon),
           h('span', { key: 'label', className: 'dsc-capsule-label' }, text),
@@ -1477,14 +1528,13 @@
             anchorRef,
             open,
             onToggle,
-            label: t('todo.title') + '：' + label + ' ' + counter,
+            label: t('todo.aria', { label, counter }),
             title: t('todo.title'),
             icon: summary.status === 'completed' ? ICON.done({ style: { color: 'var(--dsw-alias-state-success-primary)' } }) : ICON.checks(),
             text: label,
             count: counter,
-            anchorName: '--dsc-anchor-todo',
           }),
-          h(Popover, { open, anchorRef, onClose, label: t('todo.title'), anchorName: '--dsc-anchor-todo' }, h(TodoList, { todos, t })),
+          h(Popover, { open, anchorRef, onClose, label: t('todo.title') }, h(TodoList, { todos, t })),
         );
       }
 
@@ -1513,7 +1563,7 @@
       function StopButton({ armed, busy, label, confirmLabel, onStop }) {
         return h(
           'button',
-          { type: 'button', className: 'dsc-stop', 'data-armed': armed ? '' : undefined, disabled: busy, 'aria-busy': busy, 'aria-label': label, title: armed ? confirmLabel : label, onClick: onStop },
+          { type: 'button', className: 'dsc-stop', 'data-armed': armed ? '' : undefined, disabled: busy, 'aria-busy': busy, 'aria-label': armed ? confirmLabel : label, title: armed ? confirmLabel : label, onClick: onStop },
           h('span', null, ICON.stop()),
           busy ? '…' : armed ? confirmLabel : label,
         );
@@ -1579,7 +1629,7 @@
         return h(
           'li',
           { className: cls('dsc-item', canOpen && 'dsc-item--clickable'), 'data-state': agent.state },
-          canOpen ? h('button', { key: 'hit', type: 'button', className: 'dsc-item-hit', 'aria-label': t('agent.open') + '：' + agent.label, onClick: () => onOpen(agent) }) : null,
+          canOpen ? h('button', { key: 'hit', type: 'button', className: 'dsc-item-hit', 'aria-label': t('agent.openFor', { name: agent.label }), onClick: () => onOpen(agent) }) : null,
           h('span', { key: 'face', className: 'dsc-glyph' }, h(Face, { name: agentColorKey(agent), state: agent.state, size: 16 })),
             h(
               'span',
@@ -1634,12 +1684,10 @@
       // 模型选择座位：替换 composer 自带的「选择模型」条目。
       // 数据与动作复用宿主 modelDirectories 服务（与 /model 弹窗共享同一份
       // 会话目录状态），UI 按 ZCode 双栏风格：左 provider 列、右模型列
-      // （视觉徽标 + 搜索），底部推理等级分档。选中即调 directory.select。
+      // （视觉徽标），底部推理等级分档。选中即调 directory.select。
       // ------------------------------------------------------------------
 
       const EMPTY_DIRECTORY = { current: null, groups: [], failures: [], status: 'idle', pending: null, error: null };
-      // 诊断（模型座位接管失败排查用）：账本状态直接显示在 dock 行，UIA 可读。
-      const SEAT_DEBUG = { state: 'idle', detail: '', ledger: '' };
 
       /** 目录的 provider 排序：账号最前、官方次之，其余保持目录顺序（与宿主一致）。 */
       function orderProviders(groups) {
@@ -1662,12 +1710,18 @@
         return '';
       }
 
-      /** 模型切换 Toast（ZCode model-switch-toast 规格：顶部居中，3s 自动消失）。 */
+      /**
+       * 模型切换 Toast（ZCode model-switch-toast 规格：顶部居中，3s 自动消失）。
+       * 回调放进 ref：调用处每次渲染都传新的内联箭头，写进依赖的话流式期间每次重渲染
+       * 都会重置 3 秒计时，Toast 可能一直挂着不消失。
+       */
       function SwitchToast({ text, onDone }) {
+        const done = useRef(onDone);
+        done.current = onDone;
         useEffect(() => {
-          const timer = setTimeout(onDone, 3000);
+          const timer = setTimeout(() => done.current(), 3000);
           return () => clearTimeout(timer);
-        }, [onDone]);
+        }, []);
         return ReactDOM.createPortal(
           h('div', { className: 'dsc-switchtoast', role: 'status' }, text),
           document.body,
@@ -1695,7 +1749,6 @@
         const [switchToast, setSwitchToast] = useState(null);
         const lastModelLabel = useRef(null);
         const anchorRef = useRef(null);
-        useEffect(() => () => {}, []);
         // 面板内的错误常驻：出现后稳定占位（高度不再跳动），直到下一次成功提交或关面板才消失。
         const showError = (text) => {
           setErrorText(text);
@@ -1816,13 +1869,13 @@
           const target = group.models.find((m) => m.id === model.id);
           const supports = Boolean(target && target.reasoning && target.reasoning.efforts.some((l) => l.id === effectiveEffort));
           const keepEffort = effectiveEffort === undefined || !supports ? {} : { reasoningEffort: effectiveEffort };
-          submit({ provider: group.id, model: model.id, ...keepEffort }, { keepOpen: true });
+          submit({ provider: group.id, model: model.id, ...keepEffort });
         };
         const chooseEffort = (effort) => {
           if (!current) return;
           // 同值防抖：拖动时 onChange/pointerup 会对同一档重复触发，不重复提交。
           if (effectiveEffort === effort) return;
-          submit({ provider: current.provider, model: current.model, ...(effort === undefined ? {} : { reasoningEffort: effort }) }, { keepOpen: true });
+          submit({ provider: current.provider, model: current.model, ...(effort === undefined ? {} : { reasoningEffort: effort }) });
         };
         const retry = () => {
           if (load) load();
@@ -1851,7 +1904,6 @@
                   retry();
                 }
               },
-              style: { '--dsc-anchor': '--dsc-anchor-model' },
             },
             h('span', { key: 'label', className: 'dsc-mrow-name' },
               currentModel && current ? renderName(activeGroup && activeGroup.id === current.provider ? activeGroup : { id: current.provider, name: current.provider, models: [] }, currentModel, 'trigger', true) : modelLabel),
@@ -1882,7 +1934,7 @@
                         type: 'button',
                         className: 'dsc-mrow',
                         role: 'option',
-                        'aria-checked': activeGroup ? group.id === activeGroup.id : false,
+                        'aria-selected': activeGroup ? group.id === activeGroup.id : false,
                         disabled: busy,
                         onClick: () => setProviderId(group.id),
                         title: providerName(group) + ' · ' + t('model.count', { count: group.models.length }),
@@ -1894,7 +1946,7 @@
                 ),
                 h(
                   'div',
-                  { className: 'dsc-modelpop-main' },
+                  { className: 'dsc-modelpop-main', role: 'radiogroup', 'aria-label': t('model.models') },
                   state.status === 'loading' ? h('div', { className: 'dsc-modelpop-note' }, t('model.listLoading')) : null,
                   state.error !== null
                     ? h('div', { className: 'dsc-modelpop-error' },
@@ -1916,7 +1968,7 @@
                               key: model.id,
                               type: 'button',
                               className: 'dsc-mrow',
-                              role: 'menuitemradio',
+                              role: 'radio',
                               'aria-checked': selected,
                               disabled: busy,
                               title: model.name,
@@ -1991,36 +2043,8 @@
       }
 
       // ------------------------------------------------------------------
-      // dock 里的模型胶囊：与 composer 座位同一面板、同一份会话目录状态
-      // （宿主 modelDirectories 服务），但挂在我 100% 可靠的 dock 插槽里。
-      // 座位槽位的选举被宿主控制、逐页表现不一，dock 这份是保底入口。
+      // 思考强度滑杆与气泡（ZCode composer-thought-slider 移植）
       // ------------------------------------------------------------------
-
-      /** 目录快照 → 面板视图模型（纯函数，座位与 dock 胶囊共用）。 */
-      function modelViewModel(state, t) {
-        const current = state.current;
-        let currentModel;
-        for (const group of state.groups) {
-          const hit = current !== null ? group.models.find((model) => group.id === current.provider && model.id === current.model) : undefined;
-          if (hit !== undefined) {
-            currentModel = hit;
-            break;
-          }
-        }
-        const reasoning = currentModel ? currentModel.reasoning : undefined;
-        const effectiveEffort = (current && current.reasoningEffort) || reasoning?.defaultEffort;
-        const effortName = reasoning === undefined
-          ? state.retainedEffort
-          : effectiveEffort === undefined
-            ? t('model.providerDefault')
-            : reasoning.efforts.find((level) => level.id === effectiveEffort)?.name ?? effectiveEffort;
-        const ordered = orderProviders(state.groups);
-        const effortPills = reasoning === undefined ? [] : [
-          ...(reasoning.defaultEffort === undefined ? [{ key: 'provider-default', effort: undefined, label: t('model.providerDefault') }] : []),
-          ...reasoning.efforts.map((level) => ({ key: level.id, effort: level.id, label: level.name })),
-        ];
-        return { current, currentModel, reasoning, effectiveEffort, effortName, ordered, effortPills };
-      }
 
       /** GLM FlashX / Highspeed 走蓝→紫滑杆变体（按显示名判定，ZCode isGlmHighspeedModel）。 */
       function isHighspeedModel(model) {
@@ -2126,274 +2150,6 @@
         );
       }
 
-      function ModelDockCapsule({ sessionId, models, sessions, t, locked, teamEnabled, onTeamToggle }) {
-        const controller = useMemo(() => {
-          try {
-            return models.directoryFor(sessionId);
-          } catch (error) {
-            return null;
-          }
-        }, [models, sessionId]);
-        // directoryFor 返回的是控制器；对外（uSES/快照）要用它的 .store。
-        const directory = controller ? controller.store : null;
-        const addressed = useMemo(() => {
-          try {
-            return sessions.subagentAddress(sessionId) !== undefined;
-          } catch (error) {
-            return false;
-          }
-        }, [sessions, sessionId]);
-        const state = useSyncExternalStore(
-          directory ? (listener) => directory.subscribe(listener) : () => () => {},
-          directory ? () => directory.getSnapshot() : () => EMPTY_DIRECTORY,
-        );
-        const [open, setOpen] = useState(false);
-        const [providerId, setProviderId] = useState(null);
-        const [errorText, setErrorText] = useState(null);
-        const [teamPending, setTeamPending] = useState(false);
-        const [pendingEffort, setPendingEffort] = useState(null);
-        const pendingTimer = useRef(null);
-        const anchorRef = useRef(null);
-        // 挂载期间给 body 打标记：CSS 据此隐藏宿主原版模型座位（见样式表说明）。
-        useEffect(() => {
-          document.body.classList.add('dsc-has-model-picker');
-          return () => {
-            document.body.classList.remove('dsc-has-model-picker');
-          };
-        }, []);
-        // 面板内的错误常驻：出现后稳定占位（高度不再跳动），直到下一次成功提交或关面板才消失。
-        const showError = (text) => {
-          setErrorText(text);
-        };
-        const close = () => {
-          setOpen(false);
-        };
-        const vm = modelViewModel(state, t);
-        const busy = state.pending !== null;
-        const waiting = vm.current === null && state.status === 'loading';
-        const modelLabel = waiting ? t('model.loading') : vm.currentModel ? vm.currentModel.name : t('model.triggerEmpty');
-        const triggerLabel = vm.effortName ? modelLabel + ' · ' + vm.effortName : modelLabel;
-        const aria = vm.effortName ? t('model.ariaEffort', { model: modelLabel, effort: vm.effortName }) : t('model.aria', { model: modelLabel });
-        const totalModels = state.groups.reduce((sum, group) => sum + group.models.length, 0);
-        const baseEffortIndex = Math.max(0, vm.effortPills.findIndex((pill) => pill.effort === vm.effectiveEffort));
-        const effIndex = pendingEffort ?? baseEffortIndex;
-        const effNameShown = vm.effortPills[effIndex] ? vm.effortPills[effIndex].label : vm.effortName;
-        useEffect(() => {
-          if (pendingEffort !== null && pendingEffort === baseEffortIndex) {
-            clearTimeout(pendingTimer.current);
-            setPendingEffort(null);
-          }
-        }, [pendingEffort, baseEffortIndex]);
-        useEffect(() => {
-          if (!open) {
-            clearTimeout(pendingTimer.current);
-            setPendingEffort(null);
-            setErrorText(null);
-          }
-        }, [open]);
-        const dragTo = (index) => {
-          clearTimeout(pendingTimer.current);
-          setPendingEffort(index);
-        };
-        const commitEffort = (index) => {
-          const pill = vm.effortPills[index];
-          if (!pill || !vm.current) {
-            setPendingEffort(null);
-            return;
-          }
-          clearTimeout(pendingTimer.current);
-          pendingTimer.current = setTimeout(() => setPendingEffort(null), 1500);
-          chooseEffort(pill.effort);
-        };
-        const activeId = providerId ?? (vm.current ? vm.current.provider : null) ?? (vm.ordered[0] ? vm.ordered[0].id : null);
-        const activeGroup = vm.ordered.find((group) => group.id === activeId) ?? vm.ordered[0] ?? null;
-        const badgeFor = (model) => (model.badge ? h('span', { className: 'dsc-badge', 'data-tone': model.badge.tone }, badgeText(null, model.badge.text)) : null);
-        if (!directory || !controller || addressed) return null;
-        const submit = (selection, options) => {
-          void Promise.resolve(controller.select(selection)).then((result) => {
-            if (result && result.ok === false) {
-              const code = result.error ? result.error.code : '';
-              const message = result.error ? code + ': ' + result.error.message : 'unknown';
-              showError(code === 'session/writer-held' ? t('model.sessionInUse') : t('model.error', { message }));
-              if (options && typeof options.onFail === 'function') options.onFail();
-            } else if (result && result.ok) {
-              // 提交成功只清错误；面板永远不自动关（用户自己点别处关）。
-              setErrorText(null);
-            }
-          });
-        };
-        const chooseModel = (group, model) => {
-          // 点已选中的模型不再关面板（用户自己点别处关）。
-          if (vm.current && vm.current.provider === group.id && vm.current.model === model.id) return;
-          const target = group.models.find((m) => m.id === model.id);
-          const supports = Boolean(target && target.reasoning && target.reasoning.efforts.some((l) => l.id === vm.effectiveEffort));
-          const keepEffort = vm.effectiveEffort === undefined || !supports ? {} : { reasoningEffort: vm.effectiveEffort };
-          submit({ provider: group.id, model: model.id, ...keepEffort }, { keepOpen: true });
-        };
-        const chooseEffort = (effort) => {
-          if (!vm.current) return;
-          if (vm.effectiveEffort === effort) return;
-          submit({ provider: vm.current.provider, model: vm.current.model, ...(effort === undefined ? {} : { reasoningEffort: effort }) }, { keepOpen: true });
-        };
-        const retry = () => controller.load().catch(() => { /* 面板内呈现 */ });
-        const providerName = (group) => (group.id === 'deepseek-account' ? t('model.accountProvider') : group.name);
-        return h(
-          'div',
-          { className: 'dsc-modeldock' },
-          h(
-            'button',
-            {
-              ref: anchorRef,
-              type: 'button',
-              className: 'dsc-modeltrigger',
-              'aria-haspopup': 'dialog',
-              'aria-expanded': open,
-              'aria-label': aria,
-              'aria-busy': busy,
-              title: triggerLabel,
-              disabled: locked,
-              onClick: () => {
-                if (open) close();
-                else {
-                  setOpen(true);
-                  retry();
-                }
-              },
-              style: { '--dsc-anchor': '--dsc-anchor-model-dock' },
-            },
-            h('span', { key: 'label', className: 'dsc-mrow-name' },
-              vm.currentModel ? h('span', null, badgeFor(vm.currentModel), h('span', null, vm.currentModel.name)) : modelLabel),
-            vm.effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, vm.effortName) : null,
-            h('span', { key: 'glyph', className: 'dsc-trigger-glyph' },
-              busy
-                ? h('span', { className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
-                : ICON.chevronDown()),
-          ),
-          h(
-            Popover,
-            { open, anchorRef, onClose: close, label: aria, anchorName: '--dsc-anchor-model-dock', wide: true },
-            h(
-              'div',
-              { className: 'dsc-modelpop' },
-              h(
-                'div',
-                { className: 'dsc-modelpop-cols' },
-                h(
-                  'div',
-                  { className: 'dsc-modelpop-side', role: 'listbox', 'aria-label': t('model.providers') },
-                  vm.ordered.map((group) =>
-                    h(
-                      'button',
-                      {
-                        key: group.id,
-                        type: 'button',
-                        className: 'dsc-mrow',
-                        role: 'option',
-                        'aria-checked': activeGroup ? group.id === activeGroup.id : false,
-                        disabled: busy,
-                        onClick: () => setProviderId(group.id),
-                        title: providerName(group) + ' · ' + t('model.count', { count: group.models.length }),
-                      },
-                      h('span', { className: 'dsc-mrow-copy' },
-                        h('span', { className: 'dsc-mrow-name' }, providerName(group))),
-                    ),
-                  ),
-                ),
-                h(
-                  'div',
-                  { className: 'dsc-modelpop-main' },
-                  state.status === 'loading' ? h('div', { className: 'dsc-modelpop-note' }, t('model.listLoading')) : null,
-                  state.error !== null
-                    ? h('div', { className: 'dsc-modelpop-error' },
-                        h('span', null, t('model.error', { message: state.error })),
-                        h('button', { type: 'button', className: 'dsc-effort-pill', onClick: retry }, t('model.retry')))
-                    : null,
-                  state.failures.map((failure) =>
-                    h('div', { className: 'dsc-modelpop-note', key: failure.id },
-                      (failure.id === 'deepseek-account' ? t('model.accountProvider') : failure.name) + ' · ' + failure.message),
-                  ),
-                  activeGroup === null || (state.status === 'ready' && totalModels === 0)
-                    ? h('div', { className: 'dsc-modelpop-note' }, t('model.empty'))
-                    : activeGroup.models.map((model) => {
-                          const selected = vm.current !== null && activeGroup.id === vm.current.provider && model.id === vm.current.model;
-                          const pendingRow = state.pending !== null && state.pending.provider === activeGroup.id && state.pending.model === model.id;
-                          return h(
-                            'button',
-                            {
-                              key: model.id,
-                              type: 'button',
-                              className: 'dsc-mrow',
-                              role: 'menuitemradio',
-                              'aria-checked': selected,
-                              disabled: busy,
-                              title: model.name,
-                              onClick: () => chooseModel(activeGroup, model),
-                            },
-                            h('span', { className: 'dsc-mrow-copy' },
-                              placementBadge(model, 'option', badgeFor),
-                              h('span', null, model.name)),
-                            h('span', { className: 'dsc-mrow-check' },
-                              pendingRow
-                                ? h('span', { className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
-                                : selected
-                                  ? ICON.done()
-                                  : null),
-                          );
-                        }),
-                ),
-              ),
-              vm.reasoning === undefined && vm.currentModel ? null : vm.effortPills.length > 0
-                ? h(
-                    'div',
-                    { className: 'dsc-modelpop-foot' },
-                    h('div', { className: 'dsc-modelpop-efforthead' },
-                      h('span', { className: 'dsc-modelpop-footlabel' }, t('model.effort')),
-                      h('span', { className: 'dsc-modelpop-effortvalue' }, effNameShown ?? '')),
-                    vm.effortPills.length > 1
-                      ? h(EffortSlider, {
-                          levels: vm.effortPills,
-                          valueIndex: effIndex,
-                          onPreview: dragTo,
-                          onCommit: commitEffort,
-                          disabled: !vm.current,
-                          ariaLabel: t('model.effort'),
-                          valueName: effNameShown,
-                          highspeed: isHighspeedModel(vm.currentModel),
-                        })
-                      : null,
-                  )
-                : null,
-              teamEnabled !== undefined
-                ? h(
-                    'div',
-                    { className: 'dsc-teamrow' },
-                    h('span', { className: 'dsc-teamrow-label' }, t('team.toggle')),
-                    h('button', {
-                      type: 'button',
-                      className: 'dsc-switch',
-                      role: 'switch',
-                      'aria-checked': teamEnabled === true,
-                      'aria-label': t('team.toggle'),
-                      disabled: busy || teamPending,
-                      onClick: () => {
-                        setTeamPending(true);
-                        Promise.resolve(onTeamToggle(!(teamEnabled === true))).then((failure) => {
-                          if (failure) showError(String(failure));
-                        }).finally(() => setTeamPending(false));
-                      },
-                    }, h('span', { className: 'dsc-switch-knob' })),
-                  )
-                : null,
-              errorText ? h('div', { className: 'dsc-modelpop-error', role: 'alert' }, errorText) : null,
-            ),
-          ),
-        );
-      }
-
-      /** 模型行徽标（option 位置：名字后面）。 */
-      function placementBadge(model, placement, badgeFor) {
-        return placement === 'trigger' ? null : badgeFor(model);
-      }
 
       // ------------------------------------------------------------------
       // 回合触发标记：keyed 接管 conversation.chat.node 的 turn-trigger。
@@ -2443,7 +2199,7 @@
         }
       }
 
-      function TriggerNode({ node, t, useSessions }) {
+      function TriggerNode({ node, t, useSessions, lang }) {
         const [open, setOpen] = useState(false);
         const details = triggerDetails(node);
         const showFace = details.senderId !== undefined && details.senderId !== null;
@@ -2455,7 +2211,7 @@
         let timeText = '';
         try {
           const date = new Date(node.time);
-          if (!Number.isNaN(date.getTime())) timeText = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          if (!Number.isNaN(date.getTime())) timeText = date.toLocaleTimeString(localeOf(lang), { hour: '2-digit', minute: '2-digit' });
         } catch (error) {
           timeText = '';
         }
@@ -2498,7 +2254,7 @@
         return h(
           'li',
           { className: cls('dsc-item', canOpen && 'dsc-item--clickable'), 'data-state': agent.state, style: { paddingLeft: 8 + level * 14 } },
-          canOpen ? h('button', { key: 'hit', type: 'button', className: 'dsc-item-hit', 'aria-label': t('agent.open') + '：' + agent.label, onClick: () => onOpen(agent, parentId) }) : null,
+          canOpen ? h('button', { key: 'hit', type: 'button', className: 'dsc-item-hit', 'aria-label': t('agent.openFor', { name: agent.label }), onClick: () => onOpen(agent, parentId) }) : null,
           expandable
             ? h('button', { key: 'chevron', type: 'button', className: 'dsc-chevron', 'aria-expanded': open, 'aria-label': agent.label + ' · ' + t('directory.subagent'), onClick: () => onBranch(agent.id) }, ICON.chevronRight())
             : h('span', { key: 'space', className: 'dsc-chevron-space' }),
@@ -2623,7 +2379,7 @@
           ),
           hidden > 0 ? h('div', { className: 'dsc-empty' }, t('directory.more', { count: hidden })) : null,
           shown.length === 0
-            ? h('div', { className: 'dsc-empty' }, t('directory.empty'))
+            ? h('div', { className: 'dsc-empty' }, t('directory.emptyCommands'))
             : h('ul', { className: 'dsc-list' }, shown.map((run) => h(CommandRow, { key: run.id, run, t }))),
         );
       }
@@ -2746,7 +2502,7 @@
         }
 
         const label = t(activity.label);
-        const capsuleLabel = t('activity.title') + '：' + label + ' ' + activity.count;
+        const capsuleLabel = t('activity.aria', { label, count: activity.count });
         // 外层不包盒子：出场 / 退场的动画盒由 Presence 提供（见 StatusRow）。
         return h(
           React.Fragment,
@@ -2761,10 +2517,9 @@
             icon: activity.avatars.length > 0 ? h(AvatarStack, { agents: activity.avatars }) : ICON.pulse(),
             text: label,
             count: activity.count,
-            anchorName: '--dsc-anchor-activity',
             'data-mode': mode,
           }),
-          h(Popover, { key: 'popover', open, anchorRef, onClose, label: title, anchorName: '--dsc-anchor-activity' }, body, directories),
+          h(Popover, { key: 'popover', open, anchorRef, onClose, label: title }, body, directories),
         );
       }
 
@@ -2775,8 +2530,29 @@
       // 本卡出错被弃用时，同 key 的内置 DetailsRow（priority 0）自动接管。
       // ------------------------------------------------------------------
 
+      /**
+       * 这张卡对应的子会话 id。现行 `subagent` 工具的回执 meta 是 { kind: 'activation', name }
+       * ——没有会话 id（meta.subagentId 只在更早的回执格式里有），所以按名字到本会话的
+       * 子智能体目录里找：名字在同一个父会话的子智能体里唯一，同名（续接复用）取最新创建的。
+       */
+      function resolveChildId(block, name, sessionId, projections) {
+        const meta = block?.meta;
+        if (meta && typeof meta === 'object') {
+          if (typeof meta.subagentId === 'string') return meta.subagentId;
+          if (typeof meta.childId === 'string') return meta.childId;
+        }
+        if (!name) return undefined;
+        const entries = projections?.[sessionId]?.values?.subagentCatalog;
+        if (!Array.isArray(entries)) return undefined;
+        let hit;
+        for (const entry of entries) {
+          if (entry && entry.name === name && (!hit || entry.createdAt > hit.createdAt)) hit = entry;
+        }
+        return hit?.id;
+      }
+
       function SubagentToolRow(props) {
-        const { toolName, block, phase, useSessions, t: tProp, lang } = props;
+        const { toolName, block, phase, sessionId, useSessions, useSessionStatus, t: tProp, lang } = props;
         const t = useMemo(() => makeT(tProp, lang), [tProp, lang]);
         // args 是流式视图（preparing 阶段可能不全），全部容错读取。
         let name = '';
@@ -2788,50 +2564,60 @@
           try { prompt = (block.args.text('prompt') ?? '').trim(); } catch (error) { prompt = ''; }
         }
         const display = name || description.split(/\r?\n/, 1)[0] || (toolName === 'subagent_fork' ? 'fork' : 'subagent');
-        const running = phase === 'start';
-        // 秒表：start 时刻本地记录，result 后冻结为最后读数。
-        const [startedAt, setStartedAt] = useState(null);
-        useEffect(() => {
-          if (phase === 'start' && startedAt === null) setStartedAt(Date.now());
-        }, [phase, startedAt]);
+        // preparing / start：工具调用还没返回。`subagent` 工具是派发后立刻返回的非阻塞调用，
+        // 回执到了不等于子智能体干完了——这张卡之后跟着子会话的真实运行状态走。
+        const pending = phase !== 'result';
+        const projections = typeof useSessions === 'function' ? useSessions(selectProjections) : undefined;
+        const meta = block?.meta;
+        const receiptName = meta && typeof meta === 'object' && typeof meta.name === 'string' ? meta.name : '';
+        const childId = resolveChildId(block, name || receiptName, sessionId, projections);
+        const childSummary = typeof useSessions === 'function'
+          ? useSessions((state) => (childId ? state?.byId?.[childId] : undefined))
+          : undefined;
+        const childStatusRunning = typeof useSessionStatus === 'function'
+          ? useSessionStatus((statuses) => (childId && statuses && typeof statuses.get === 'function' ? statuses.get(childId)?.running : undefined))
+          : undefined;
+        // 与宿主 ui-subagent 同一口径：状态存储优先，其次会话摘要。
+        const childRunning = (childStatusRunning ?? childSummary?.running) === true;
+        const running = pending || childRunning;
+        // 秒表：挂载时刻本地记录，子智能体停下的那一帧冻结为最后读数。
+        const [startedAt] = useState(() => Date.now());
+        // 挂载时调用还没返回 = 这是刚派发的那张卡：播到场动画、跑本地秒表。
+        // 刷新页面加载出来的历史卡是完成态，不该整屏齐动，也没有本地起跑点。
+        const [live] = useState(() => pending);
         const [now, setNow] = useState(() => Date.now());
         useEffect(() => {
           if (!running) return undefined;
           const timer = setInterval(() => setNow(Date.now()), 1000);
           return () => clearInterval(timer);
         }, [running]);
-        // 结果元数据里若有子会话 id，改用子会话投影的权威标题与耗时。
-        const childId = block?.meta?.subagentId ?? block?.meta?.childId;
-        const childSummary = typeof useSessions === 'function'
-          ? useSessions((state) => (childId ? state?.byId?.[childId] : undefined))
-          : undefined;
+        // 子会话投影的权威耗时优先，没有投影时才用本地秒表。
         const timing = childSummary?.projectionValues?.subagentTiming;
         const childElapsed = timing
           ? timing.settledMs + (timing.active ? Math.max(0, (running ? now : timing.active.through) - timing.active.since) : 0)
           : undefined;
         const faceState = running
           ? 'running'
-          : childSummary
-            ? childSummary.running
-              ? 'running'
-              : timing?.lastTurnCompleted === false
-                ? 'ended'
-                : 'done'
-            : 'done';
+          : childId
+            ? (timing?.lastTurnCompleted === false ? 'ended' : childSummary ? 'done' : 'idle')
+            : 'idle';
         const [open, setOpen] = useState(false);
-        const stateText = running ? t('tool.running') : faceState === 'ended' ? t('agent.ended') : t('agent.done');
-        const localElapsed = running || startedAt === null ? (running && startedAt !== null ? now - startedAt : null) : now - startedAt;
+        const stateText = running
+          ? t('tool.running')
+          : faceState === 'ended'
+            ? t('agent.ended')
+            : faceState === 'done'
+              ? t('agent.done')
+              : t('tool.started');
+        const localElapsed = live || childRunning ? now - startedAt : null;
         const dur = childElapsed !== undefined && childElapsed > 0
           ? formatDuration(childElapsed, t)
           : localElapsed !== null && localElapsed > 0
             ? formatDuration(localElapsed, t)
             : null;
-        // 到场动画（ZCode .wf-arrive）：派发子智能体的那一刻卡片从下方 4px 浮现。
-        // 只在「运行中挂载」时播——刷新页面加载历史时这些卡是完成态，不该整屏齐动。
-        const [arrive] = useState(() => phase === 'start');
         return h(
           'div',
-          { className: cls('dsc-toolcard', arrive && 'dsc-arrive'), 'data-state': faceState },
+          { className: cls('dsc-toolcard', live && 'dsc-arrive'), 'data-state': faceState },
           h(
             'button',
             { type: 'button', className: 'dsc-toolcard-head', 'aria-expanded': open, onClick: () => setOpen((current) => !current) },
@@ -2861,7 +2647,7 @@
       // ------------------------------------------------------------------
 
       function StatusRow(props) {
-        const { sessionId, useProjection, useSessions, useSession, useSessionStatus, useConversation, t: tProp, jobs, actions, lang, models, sessions: sessionsService } = props;
+        const { sessionId, useProjection, useSessions, useSessionStatus, useConversation, t: tProp, jobs, actions, lang } = props;
         const t = useMemo(() => makeT(tProp, lang), [tProp, lang]);
         const todoValue = useProjection('todos');
         const projections = useSessions(selectProjections);
@@ -2873,14 +2659,18 @@
         const children = useMemo(() => buildChildren(projections?.[sessionId], summaries, statuses), [projections, summaries, statuses, sessionId]);
         // 任务名册里混着两类不算「活动」的行：
         // ① 前台 shell 调用——宿主把每条命令都登记成一条「工具自己等着它跑完」的任务（label 就是命令），
-        //    跑完即结。它们对应的根工具调用此刻在对话里还开着，按命令全文对上即是。
+        //    跑完即结。对话里对应的根工具调用就是它的出处（见 isForegroundJob）。
         //    不剔除的话每跑一条命令胶囊就弹上来又沉下去（ZCode 只有后台 bash 才算活动）；
         // ② 工作流运行自己登记的 workflow 任务——已由 workflow-run 节点表示，再算一次就重复。
         const liveJobs = useMemo(() => {
-          const foreground = new Set();
-          for (const run of toolRuns) if (run.running && run.command) foreground.add(run.command);
+          // 前台调用的出处：命令全文 → 调用结算时刻（还开着的记 Infinity）。后台调用（run_in_background）不算出处。
+          const calls = new Map();
+          for (const run of toolRuns) {
+            if (run.command && !run.background) calls.set(run.command, run.running ? Infinity : run.time);
+          }
+          const now = Date.now();
           return Array.isArray(jobRows)
-            ? jobRows.filter((job) => isLiveJob(job) && job.kind !== 'workflow' && !foreground.has(normalizeText(job.label)))
+            ? jobRows.filter((job) => isLiveJob(job) && job.kind !== 'workflow' && !isForegroundJob(job, calls, now))
             : EMPTY;
         }, [jobRows, toolRuns]);
         const settledJobs = useMemo(() => (Array.isArray(jobRows) ? jobRows.filter((job) => !isLiveJob(job)) : EMPTY), [jobRows]);
@@ -2893,8 +2683,8 @@
         const runningCommands = useMemo(() => toolRuns.filter((run) => run.running), [toolRuns]);
         const sessionRunning = sessionIsRunning(statuses, sessionId);
         // 三态见 deriveActivity：有活在跑 → live；本轮结束且用过智能体 / 任务 → summary；
-        // 本轮没活动 → 不画。运行中的子智能体 / 任务 / 工作流记进本轮账本。
-        const ledger = useTurnLedger(sessionId, sessionRunning, children, liveJobs, workflowRuns);
+        // 本轮没活动 → 不画。运行中的子智能体 / 后台任务 / 工作流记进本轮账本。
+        const ledger = useTurnLedger(sessionId, sessionRunning, children, liveJobs, settledJobs, workflowRuns);
         const activity = deriveActivity({ agents: children, liveJobs, settledJobs, workflowRuns, sessionRunning, ledger });
         const target = activity.mode === 'none' ? null : activity.mode;
         // 胶囊退场就没有锚点了：浮层随之收起（待办浮层不受影响，仍由用户自行收起）。
@@ -2937,11 +2727,10 @@
 
       /** slot 条目：标准 props 不齐（极旧的 DSH）时退回最简待办胶囊。 */
       function StatusDock(props) {
-        const { useProjection, useSessions, useSession, useSessionStatus, useConversation } = props;
+        const { useProjection, useSessions, useSessionStatus, useConversation } = props;
         if (
           typeof useProjection !== 'function' ||
           typeof useSessions !== 'function' ||
-          typeof useSession !== 'function' ||
           typeof useSessionStatus !== 'function' ||
           typeof useConversation !== 'function'
         ) {
@@ -2951,7 +2740,7 @@
       }
 
       function missingHooks(props) {
-        return ['useProjection', 'useSessions', 'useSession', 'useSessionStatus', 'useConversation'].filter((name) => typeof props[name] !== 'function');
+        return ['useProjection', 'useSessions', 'useSessionStatus', 'useConversation'].filter((name) => typeof props[name] !== 'function');
       }
 
       function errorText(error) {
@@ -2974,7 +2763,7 @@
           { className: 'dsc-row', 'data-dsc-fallback': '' },
           h(
             'button',
-            { type: 'button', className: 'dsc-capsule', 'aria-label': 'dsc-status: ' + message, title: message },
+            { type: 'button', className: 'dsc-capsule', 'aria-label': t('fallback.label'), title: 'dsc-status: ' + message },
             h('span', { className: 'dsc-capsule-icon' }, ICON.checks()),
             h('span', { className: 'dsc-capsule-label' }, t('todo.' + summary.status)),
             h('span', { className: 'dsc-capsule-count' }, summary.completed + '/' + summary.total),
@@ -2983,7 +2772,7 @@
       }
 
       /** 条目级错误边界：渲染错误不弃用条目，改画兜底胶囊；8 秒后自动重试真实 UI，
-       * 仍崩再闩——瞬时性的数据抖动（如流式期间的短暂畸形投影）能自愈。 */
+       * 再崩再试、不设闩——瞬时性的数据抖动（如流式期间的短暂畸形投影）能自愈。 */
       class StatusBoundary extends React.Component {
         constructor(props) {
           super(props);
@@ -3020,15 +2809,15 @@
       /** DSH 预设值 → 色调档（色值与取色依据见 CSS 的 .dsc-perm 规则）。 */
       const PERMISSION_TONE = { 'danger-full-access': 'full', 'workspace-write': 'write', 'read-only': 'read', 'auto': 'auto' };
 
-      /** 同一槽里被本条目遮蔽的宿主条目：除自己之外优先级最高者。 */
+      /**
+       * 同一槽里被本条目遮蔽的宿主条目：除自己之外优先级最高者。
+       * 查不到就是真的没有（权限预设插件缺席）→ 返回 null，与宿主一致什么都不画；
+       * 查询本身出错则直接抛出——本条目此刻赢着选举，吞掉异常会让宿主触发器凭空消失，
+       * 抛出去才能让槽错误边界弃用本条目、宿主条目复位。
+       */
       function shadowedPermissionEntry(ctx, self) {
-        let entries;
-        try {
-          entries = ctx.slots.entries(PERMISSION_SLOT);
-        } catch (error) {
-          return null;
-        }
-        if (!Array.isArray(entries)) return null;
+        const entries = ctx.slots.entries(PERMISSION_SLOT);
+        if (!Array.isArray(entries)) throw new Error('slots.entries returned a non-array for ' + PERMISSION_SLOT);
         let best = null;
         for (const entry of entries) {
           if (!entry || entry.component === self || typeof entry.component !== 'function') continue;
@@ -3072,8 +2861,8 @@
       }
 
       function renderPermissionSeat(props, ctx, self) {
+        // 查找会抛（见 shadowedPermissionEntry）：只有「宿主确实没有权限条目」才返回 null。
         const entry = shadowedPermissionEntry(ctx, self);
-        // 宿主没有权限条目（权限预设插件被禁用）：与宿主一致，什么都不画。
         if (!entry) return null;
         const selection = typeof props.useProjection === 'function' ? props.useProjection('permissions') : undefined;
         const mode = selection?.currentValue;
@@ -3091,8 +2880,24 @@
       // ------------------------------------------------------------------
 
       return {
-        inject: ['slots', 'sessions', 'remote', 'uiWorkspace', 'locale', 'modelDirectories', 'sidebarRight'],
+        // 只把缺了就跑不起来的服务列为必需；remote / sidebarRight / modelDirectories / jobs 都是可选项，
+        // 缺席的宿主上对应功能不出现，其余部分照常（见 apply 里的 ctx.inject）。
+        inject: ['slots', 'sessions', 'uiWorkspace', 'locale'],
         apply(ctx) {
+          // 可选服务的落点：到位 / 撤离时由 ctx.inject 更新，使用处一律判空。
+          const services = { remote: undefined, sidebarRight: undefined };
+          ctx.inject(['remote'], (scope) => {
+            services.remote = scope.remote;
+            return () => {
+              services.remote = undefined;
+            };
+          });
+          ctx.inject(['sidebarRight'], (scope) => {
+            services.sidebarRight = scope.sidebarRight;
+            return () => {
+              services.sidebarRight = undefined;
+            };
+          });
           let lang = 'zh';
           try {
             const active = ctx.locale?.getLocale?.()?.active;
@@ -3122,12 +2927,12 @@
               try {
                 if (address && typeof address === 'object'
                   && (address.mode === 'continuable' || address.mode === 'one-shot')
-                  && ctx.sidebarRight && typeof ctx.sidebarRight.openResource === 'function') {
+                  && services.sidebarRight && typeof services.sidebarRight.openResource === 'function') {
                   const resource = 'dsh-resource:subagentchat/session/'
                     + encodeURIComponent(address.childSessionId)
                     + '?parent=' + encodeURIComponent(address.parentSessionId)
                     + '&mode=' + encodeURIComponent(address.mode);
-                  ctx.sidebarRight.openResource(resource, { kind: 'subagentchat', preferNewPane: true });
+                  services.sidebarRight.openResource(resource, { kind: 'subagentchat', preferNewPane: true });
                   return { ok: true, aside: true };
                 }
                 ctx.uiWorkspace.openSession(address);
@@ -3142,7 +2947,7 @@
              * `interruptByParent(childId, parentId, 'continuable')`（RemoteResult 形状）。
              */
             async stopSubagent(parentSessionId, childId) {
-              const subagents = ctx.remote?.subagents;
+              const subagents = services.remote?.subagents;
               if (!subagents) return { ok: false };
               if (typeof subagents.interruptByUser === 'function') return subagents.interruptByUser(childId);
               if (typeof subagents.interruptByParent === 'function') return subagents.interruptByParent(childId, parentSessionId, 'continuable');
@@ -3156,45 +2961,30 @@
               }
             },
             agentTeamsSetEnabled(targetSessionId, enabled) {
-              const teams = ctx.remote?.agentTeams;
+              const teams = services.remote?.agentTeams;
               if (!teams || typeof teams.setEnabled !== 'function') return { ok: false, error: { message: 'agentTeams service unavailable' } };
               return teams.setEnabled(targetSessionId, enabled);
             },
           };
 
-          let disposeDock = null;
-          let alive = true;
-          let currentJobs = undefined;
-          let dockServices = null; // { models, sessions } — 模型目录服务到位后重挂 dock，模型胶囊随之出现
-          /** （重新）注册 dock 条目；jobs 服务晚到时带上它重挂一次。 */
-          const mount = (jobs) => {
-            currentJobs = jobs;
-            if (disposeDock) disposeDock();
-            const entryProps = (props) => ({
-              ...props,
-              jobs,
-              actions,
-              lang,
-              t,
-              models: dockServices ? dockServices.models : null,
-              sessions: dockServices ? dockServices.sessions : null,
-            });
-            disposeDock = ctx.slots.inject(SLOT, () =>
-              ctx.slots.register({ name: SLOT, id: TODO_ID, priority: TODO_PRIORITY, order: 0, locale: NS }, (props) =>
-                h(StatusBoundary, { fallbackProps: entryProps(props) }, h(StatusDock, entryProps(props)))),
+          /**
+           * 注册 dock 条目。jobs 是可选服务：它到位后带上它重挂一次（后台任务名册随之出现），
+           * 卸载时再挂回不带 jobs 的版本——除此之外不再有别的重挂理由。
+           */
+          const mount = (jobs) =>
+            ctx.slots.inject(SLOT, () =>
+              ctx.slots.register({ name: SLOT, id: TODO_ID, priority: TODO_PRIORITY, order: 0, locale: NS }, (props) => {
+                const entryProps = { ...props, jobs, actions, lang, t };
+                return h(StatusBoundary, { fallbackProps: entryProps }, h(StatusDock, entryProps));
+              }),
             );
-          };
-          mount(undefined);
-          ctx.effect(
-            () => () => {
-              alive = false;
-            },
-            PLUGIN_ID + ': lifetime',
-          );
+          let disposeDock = mount(undefined);
           ctx.inject(['jobs'], (scope) => {
-            mount(scope.jobs);
+            disposeDock();
+            disposeDock = mount(scope.jobs);
             return () => {
-              if (alive) mount(undefined);
+              disposeDock();
+              disposeDock = mount(undefined);
             };
           });
           // 对话流中的子智能体工具卡（keyed 命中替换内置 DetailsRow；出错时它接管）。
@@ -3205,7 +2995,7 @@
           // 会话时间线里的回合触发标记（团队消息、子智能体结算…）：keyed 接管，
           // 事件带上发送者的头像脸（九色板取色）与身份（senderSessionId ↔ 会话标题）。
           ctx.slots.inject('conversation.chat.node', () => {
-            ctx.slots.register({ name: 'conversation.chat.node', key: 'turn-trigger', priority: -1, locale: NS }, (props) => h(TriggerNode, props));
+            ctx.slots.register({ name: 'conversation.chat.node', key: 'turn-trigger', priority: -1, locale: NS }, (props) => h(TriggerNode, { ...props, lang }));
           });
           // 权限模式触发器配色：同格更优优先级胜出，原样渲染被遮蔽的宿主条目，外面套一层上色属性。
           ctx.slots.inject(PERMISSION_SLOT, () => {
@@ -3218,99 +3008,52 @@
               return undefined;
             }
           });
-          // 回合收尾扩展位实验（v0.2.5/0.2.6）已撤：每个完成回合的收尾行都会出现一枚
-          // 悬空的刷新图标，观感突兀；刷新按钮回到 dock 行最左（见 StatusRow）。
-          // 模型目录服务到位后：① dock 重挂出「模型」胶囊（100% 可靠的入口）；
-          // ② 尝试替换 composer 自带的模型座位（同一份目录状态，双入口即时同步）。
-          // 座位槽位的选举由宿主控制、逐页表现不一——dock 胶囊是保底入口。
-          const setupModelServices = (models, sessions) => {
-            dockServices = { models, sessions };
-            mount(currentJobs);
-            // 账本诊断：座位键的弃用事件 + 双视图（赢家/全量）实时进 dock 行。
+          // 模型座位：modelDirectories 是可选服务。到位后接管 composer 自带的模型选择器
+          // （同一份会话目录状态）；缺席的宿主上只是没有这一项，插件其余部分照常。
+          ctx.inject(['modelDirectories'], (scope) => {
+            const models = scope.modelDirectories;
             try {
-              if (typeof ctx.slots.onEntryError === 'function') {
-                ctx.slots.onEntryError((key, registration, error, info) => {
-                  if (String(key).indexOf('conversation.input.model') < 0) return;
-                  SEAT_DEBUG.state = info && info.abdicated ? 'abdicated' : 'entry-error';
-                  SEAT_DEBUG.detail = String(error && error.message || error).slice(0, 90);
-                });
-              }
-            } catch (diagError) {
-              /* 诊断失败不影响主流程 */
-            }
-            const mountModelSeat = () => {
-              ctx.slots.inject('conversation.input.model', () => {
-                try {
-                  // 不写 id：与宿主条目同样由系统生成 id → 落进同一个选举格，
-                  // priority -1 即可压过宿主（若写不同 id，会各自成格、宿主先注册先赢）。
-                  const disposeSeat = ctx.slots.register(
-                    {
-                      name: 'conversation.input.model',
-                      priority: -2,
-                      order: 0,
-                      locale: NS,
-                      inject: (sessionId) => {
-                        let directory;
-                        let seatAvailable = false;
-                        let seatFailed = false;
-                        try {
-                          directory = models.directoryFor(sessionId);
-                          seatAvailable = sessions.subagentAddress(sessionId) === undefined;
-                        } catch (injectError) {
-                          SEAT_DEBUG.state = 'inject-fail';
-                          SEAT_DEBUG.detail = String(injectError && injectError.message || injectError).slice(0, 90);
-                          directory = undefined;
-                          seatAvailable = true;
-                          seatFailed = true;
-                        }
-                        return {
-                          available: seatAvailable,
-                          seatFailed,
-                          directory: seatAvailable && !seatFailed ? directory.store : undefined,
-                          load: () => {
-                            if (seatAvailable && directory) directory.load().catch(() => { /* 面板内呈现 */ });
-                          },
-                          resolveText: (text) => badgeText(ctx.locale && typeof ctx.locale.resolveText === 'function' ? ctx.locale.resolveText : undefined, text),
-                          select: (selection) => (seatAvailable && directory ? directory.select(selection) : Promise.resolve(undefined)),
-                        };
-                      },
+              return ctx.slots.inject('conversation.input.model', () =>
+                ctx.slots.register(
+                  {
+                    name: 'conversation.input.model',
+                    // 不写 id：与宿主条目同样由系统生成 id → 落进同一个选举格，
+                    // priority −2 压过宿主（若写不同 id，会各自成格、宿主先注册先赢）。
+                    priority: -2,
+                    order: 0,
+                    locale: NS,
+                    inject: (sessionId) => {
+                      let directory;
+                      let seatAvailable = false;
+                      let seatFailed = false;
+                      try {
+                        directory = models.directoryFor(sessionId);
+                        seatAvailable = ctx.sessions.subagentAddress(sessionId) === undefined;
+                      } catch (injectError) {
+                        directory = undefined;
+                        seatAvailable = true;
+                        seatFailed = true;
+                      }
+                      return {
+                        available: seatAvailable,
+                        seatFailed,
+                        directory: seatAvailable && !seatFailed ? directory.store : undefined,
+                        load: () => {
+                          if (seatAvailable && directory) directory.load().catch(() => { /* 面板内呈现 */ });
+                        },
+                        resolveText: (text) => badgeText(ctx.locale && typeof ctx.locale.resolveText === 'function' ? ctx.locale.resolveText : undefined, text),
+                        select: (selection) => (seatAvailable && directory ? directory.select(selection) : Promise.resolve(undefined)),
+                      };
                     },
-                    (props) => h(ModelSeat, props),
-                  );
-                  SEAT_DEBUG.state = 'registered';
-                  try {
-                    const dump = (list) => (list || []).map((e) => {
-                      const o = e.options || {};
-                      return (o.id === undefined ? '∅' : String(o.id)) + '/p' + (o.priority === undefined ? '?' : o.priority);
-                    }).join('|');
-                    SEAT_DEBUG.ledger = ('win[' + dump(ctx.slots.entriesOfSlot('conversation.input.model')) + '] all[' + dump(ctx.slots.entries('conversation.input.model')) + ']').slice(0, 110);
-                  } catch (diagError) {
-                    /* 诊断失败不影响主流程 */
-                  }
-                  return disposeSeat;
-                } catch (error) {
-                  SEAT_DEBUG.state = 'reg-error';
-                  SEAT_DEBUG.detail = String(error && error.message || error).slice(0, 90);
-                  console.error('[' + PLUGIN_ID + '] model seat registration failed', error);
-                  return undefined;
-                }
-              });
-            };
-            try {
-              mountModelSeat();
-            } catch (seatError) {
-              SEAT_DEBUG.state = 'reg-error';
-              SEAT_DEBUG.detail = String(seatError && seatError.message || seatError).slice(0, 90);
-              console.error('[' + PLUGIN_ID + '] model seat registration failed', seatError);
+                  },
+                  (props) => h(ModelSeat, props),
+                ),
+              );
+            } catch (error) {
+              console.error('[' + PLUGIN_ID + '] model seat registration failed', error);
+              return undefined;
             }
-          };
-          try {
-            setupModelServices(ctx.modelDirectories, ctx.sessions);
-          } catch (error) {
-            SEAT_DEBUG.state = 'svc-error';
-            SEAT_DEBUG.detail = String(error && error.message || error).slice(0, 90);
-            ctx.inject(['modelDirectories', 'sessions'], (scope) => setupModelServices(scope.modelDirectories, scope.sessions));
-          }
+          });
         },
       };
     },
