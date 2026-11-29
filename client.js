@@ -358,8 +358,11 @@
     '.dsc-modeltrigger[disabled]{opacity:.55;cursor:default}',
     '@media(hover:hover){.dsc-modeltrigger:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}}',
     '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-    '.dsc-modeltrigger .dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.dsc-modeltrigger .dsc-glyph{flex:none;display:inline-flex;align-items:center}',
+    // 几何恒定：模型名/档位名/右侧图标槽都是固定宽——换模型、提交 busy 时触发器
+    // 一像素都不挪，锚定在它上面的面板就不会「震」。
+    '.dsc-modeltrigger .dsc-mrow-name{min-width:16ch;max-width:22ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dsc-modeltrigger .dsc-modelseat-effort{min-width:5ch}',
+    '.dsc-modeltrigger .dsc-trigger-glyph{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center}',
     '.dsc-mrow:focus-visible,.dsc-effort-pill:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     // ---- 回合触发标记：keyed 接管 turn-trigger，事件带发送者头像脸与身份 ----
     '.dsc-trigger{display:flex;align-items:flex-start;gap:6px;margin:2px 0;padding:1px 8px 1px 0}',
@@ -1474,9 +1477,10 @@
             h('span', { key: 'label', className: 'dsc-mrow-name' },
               currentModel && current ? renderName(activeGroup && activeGroup.id === current.provider ? activeGroup : { id: current.provider, name: current.provider, models: [] }, currentModel, 'trigger', true) : modelLabel),
             effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, effortName) : null,
-            busy
-              ? h('span', { key: 'busy', className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
-              : h('span', { key: 'chevron', className: 'dsc-glyph' }, ICON.chevronDown()),
+            h('span', { key: 'glyph', className: 'dsc-trigger-glyph' },
+              busy
+                ? h('span', { className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
+                : ICON.chevronDown()),
           ),
           h(
             Popover,
@@ -1875,9 +1879,10 @@
             h('span', { key: 'label', className: 'dsc-mrow-name' },
               vm.currentModel ? h('span', null, badgeFor(vm.currentModel), h('span', null, vm.currentModel.name)) : modelLabel),
             vm.effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, vm.effortName) : null,
-            busy
-              ? h('span', { key: 'busy', className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
-              : h('span', { key: 'chevron', className: 'dsc-glyph' }, ICON.chevronDown()),
+            h('span', { key: 'glyph', className: 'dsc-trigger-glyph' },
+              busy
+                ? h('span', { className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
+                : ICON.chevronDown()),
           ),
           h(
             Popover,
