@@ -2546,7 +2546,7 @@
       // ------------------------------------------------------------------
 
       return {
-        inject: ['slots', 'sessions', 'remote', 'uiWorkspace', 'locale', 'modelDirectories'],
+        inject: ['slots', 'sessions', 'remote', 'uiWorkspace', 'locale', 'modelDirectories', 'sidebarRight'],
         apply(ctx) {
           let lang = 'zh';
           try {
@@ -2568,8 +2568,23 @@
           ctx.effect(() => () => style.remove(), PLUGIN_ID + ': styles');
 
           const actions = {
+            /**
+             * 打开一个子智能体子会话。continuable / one-shot 的子会话打进**右侧边栏**
+             * （官方 openChildAside 同款：sidebarRight.openResource + subagentchat 资源），
+             * 不再在对话上方弹嵌套窗口；external 或 sidebarRight 缺席时退回原 openSession。
+             */
             openSession(address) {
               try {
+                if (address && typeof address === 'object'
+                  && (address.mode === 'continuable' || address.mode === 'one-shot')
+                  && ctx.sidebarRight && typeof ctx.sidebarRight.openResource === 'function') {
+                  const resource = 'dsh-resource:subagentchat/session/'
+                    + encodeURIComponent(address.childSessionId)
+                    + '?parent=' + encodeURIComponent(address.parentSessionId)
+                    + '&mode=' + encodeURIComponent(address.mode);
+                  ctx.sidebarRight.openResource(resource, { kind: 'subagentchat', preferNewPane: true });
+                  return { ok: true, aside: true };
+                }
                 ctx.uiWorkspace.openSession(address);
               } catch (error) {
                 console.error('[' + PLUGIN_ID + '] openSession failed', error);
