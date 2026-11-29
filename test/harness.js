@@ -901,6 +901,12 @@
         window.__modelEmit();
       }
     },
+    // 出图用：整份替换模型目录（示例目录要像真机：GLM 型号只出现在 zai-coding-cn 下）。测试用的是上面的默认目录，不受影响。
+    setGroups(groups) {
+      modelState = Object.assign({}, modelState, { groups: groups });
+      window.__modelState = modelState;
+      window.__modelEmit();
+    },
     // 出图用：给滚动容器画一枚细滚动条滑块。Chrome 是带 --hide-scrollbars 起的（见 cdp.cjs），原生滚动条
     // 一律不画，连 ::-webkit-scrollbar / scrollbar-color 都不起作用——「限高、内部滚动」的样子只能这样补出来。
     // 颜色跟 tokens.css 的 --dsw-alias-scrollbar-* 一个口径；返回画出来的几何，调用方在内容再变之后重画。

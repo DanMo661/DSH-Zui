@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "DSH-Zui",
-    "description": "ZCode 风格的 DSH 界面增强：双栏模型选择面板与思考强度滑杆、权限模式配色、会出会退的状态胶囊（子智能体活跃中 → 回合总结）、子智能体实时卡片与命令目录。"
+    "description": "ZCode 风格的 DSH 界面增强：双栏模型选择面板与思考强度滑杆、显示子智能体运行与完成情况的状态胶囊、GLM Coding Plan 额度圆环、权限模式配色、子智能体实时卡片。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

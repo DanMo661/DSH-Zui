@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "DSH-Zui",
-    "description": "A ZCode-style UI pack for DSH: two-pane model picker with the thought-effort slider, colored permission modes, an animated status capsule row (live subagents to turn summary), live subagent cards and a command directory."
+    "description": "A ZCode-style UI pack for DSH: a two-pane model picker with a thought-effort slider, status capsules that show which subagents are running or done, a GLM Coding Plan quota ring, colored permission modes and live subagent cards.",
+    "detail": "docs/DETAIL.md"
   }
 }

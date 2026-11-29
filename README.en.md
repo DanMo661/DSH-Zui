@@ -9,7 +9,7 @@
 Two-pane model picker with a thought-effort slider · status capsules that come and go · subagent face cards · permission mode colors · GLM Coding Plan quota ring
 
 [![License](https://img.shields.io/badge/license-MIT-2da442)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.7.0-4D6BFE)](package.json)
+[![Version](https://img.shields.io/badge/version-0.7.1-4D6BFE)](package.json)
 [![ZCode](https://img.shields.io/badge/ported%20from-ZCode%20(Apache--2.0)-8250df)](NOTICE.md)
 
 [简体中文](README.md) · **English**
@@ -78,7 +78,7 @@ Where a subagent is dispatched, a card appears in the conversation: task name, l
 
 ## Permission mode colors
 
-The permission control at the bottom left changes color with the current mode: full access orange, workspace-write blue, read-only green, auto-review purple.
+The permission control at the bottom left changes color with the current mode: full access orange, workspace write blue, read only green, auto review purple.
 
 <div align="center">
   <img src="assets/permission-modes-light.png" width="49%" alt="The four permission modes" />
