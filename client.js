@@ -360,7 +360,7 @@
     '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     // 几何恒定：模型名/档位名/右侧图标槽都是固定宽——换模型、提交 busy 时触发器
     // 一像素都不挪，锚定在它上面的面板就不会「震」。
-    '.dsc-modeltrigger .dsc-mrow-name{min-width:16ch;max-width:22ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dsc-modeltrigger .dsc-mrow-name{width:15ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.dsc-modeltrigger .dsc-modelseat-effort{min-width:5ch}',
     '.dsc-modeltrigger .dsc-trigger-glyph{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center}',
     '.dsc-mrow:focus-visible,.dsc-effort-pill:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
@@ -1340,12 +1340,10 @@
         const [pendingEffort, setPendingEffort] = useState(null);
         const pendingTimer = useRef(null);
         const anchorRef = useRef(null);
-        const errorTimer = useRef(null);
-        useEffect(() => () => clearTimeout(errorTimer.current), []);
+        useEffect(() => () => {}, []);
+        // 面板内的错误常驻：出现后稳定占位（高度不再跳动），直到下一次成功提交或关面板才消失。
         const showError = (text) => {
           setErrorText(text);
-          clearTimeout(errorTimer.current);
-          errorTimer.current = setTimeout(() => setErrorText(null), FEEDBACK_MS);
         };
         const close = () => {
           setOpen(false);
@@ -1394,6 +1392,7 @@
           if (!open) {
             clearTimeout(pendingTimer.current);
             setPendingEffort(null);
+            setErrorText(null);
           }
         }, [open]);
         const dragTo = (index) => {
@@ -1440,8 +1439,8 @@
               showError(code === 'session/writer-held' ? t('model.sessionInUse') : t('model.error', { message }));
               if (options && typeof options.onFail === 'function') options.onFail();
             } else if (result && result.ok) {
-              // 推理等级调整是「拖动比较档位」的主要交互，保持面板打开；只有换模型才收起。
-              if (!(options && options.keepOpen)) close();
+              // 提交成功只清错误、更新面板内容；面板永远不自动关（用户自己点别处关）。
+              setErrorText(null);
             }
           });
         };
@@ -1782,8 +1781,6 @@
         const [pendingEffort, setPendingEffort] = useState(null);
         const pendingTimer = useRef(null);
         const anchorRef = useRef(null);
-        const errorTimer = useRef(null);
-        useEffect(() => () => clearTimeout(errorTimer.current), []);
         // 挂载期间给 body 打标记：CSS 据此隐藏宿主原版模型座位（见样式表说明）。
         useEffect(() => {
           document.body.classList.add('dsc-has-model-picker');
@@ -1791,10 +1788,9 @@
             document.body.classList.remove('dsc-has-model-picker');
           };
         }, []);
+        // 面板内的错误常驻：出现后稳定占位（高度不再跳动），直到下一次成功提交或关面板才消失。
         const showError = (text) => {
           setErrorText(text);
-          clearTimeout(errorTimer.current);
-          errorTimer.current = setTimeout(() => setErrorText(null), FEEDBACK_MS);
         };
         const close = () => {
           setOpen(false);
@@ -1819,6 +1815,7 @@
           if (!open) {
             clearTimeout(pendingTimer.current);
             setPendingEffort(null);
+            setErrorText(null);
           }
         }, [open]);
         const dragTo = (index) => {
@@ -1847,8 +1844,8 @@
               showError(code === 'session/writer-held' ? t('model.sessionInUse') : t('model.error', { message }));
               if (options && typeof options.onFail === 'function') options.onFail();
             } else if (result && result.ok) {
-              // 推理等级调整保持面板打开（见座位侧同名逻辑）；只有换模型才收起。
-              if (!(options && options.keepOpen)) close();
+              // 提交成功只清错误；面板永远不自动关（用户自己点别处关）。
+              setErrorText(null);
             }
           });
         };
