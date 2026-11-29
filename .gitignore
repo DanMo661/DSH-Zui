@@ -11,3 +11,6 @@ test/vendor/
 test/shots/
 
 test/profile-*/
+
+# 小红书配图：由 promo/xiaohongshu/make.cjs 从 assets/ 生成，发布素材不入库
+promo/**/*.png
