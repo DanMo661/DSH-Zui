@@ -357,29 +357,42 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     const links = await page.evaluate('window.__h.calls.links');
     check('“打开官方用量页” is the same link as dsh-glm-quota-dock (new tab, noopener) and closes the panel', links.length === linksBefore + 1 && same(links[links.length - 1], { href: USAGE_URL, target: '_blank', rel: 'noopener' }) && !(await isOpen(page)), links.slice(linksBefore));
 
-    // ---- 悬停 / 聚焦 / 点击 ----
-    const hover = (type) => page.evaluate(`(() => { document.querySelector(${JSON.stringify(RING)}).dispatchEvent(new MouseEvent('${type}', { bubbles: true, relatedTarget: document.body })); })()`);
+    // ---- 悬停 / 聚焦 / 点击（用户定的手感：一放就显，移开 0.1s 就收，点没点过面板内容都一样）----
+    const hover = (type, target = RING) => page.evaluate(`(() => { document.querySelector(${JSON.stringify(target)}).dispatchEvent(new MouseEvent('${type}', { bubbles: true, relatedTarget: document.body })); })()`);
     await hover('mouseover');
+    await sleep(30);
+    check('hover opens the panel immediately (no delay), without moving focus', (await isOpen(page)) && !(await focusedOn(page, '.dsc-popover')));
+    await hover('mouseout');
+    await sleep(50);
+    check('moving away: still open at 50ms (grace, so the pointer can cross the 8px gap)', await isOpen(page));
+    await sleep(110);
+    check('…closed within ~100ms of leaving', !(await isOpen(page)));
+    // 在面板里点过也算悬停态：移开照样 0.1s 收。指针先进面板（取消圆环那侧的计时），再点面板里的刷新按钮。
+    // 面板的鼠标事件绑在内容根节点 .dsc-quota-pop 上（不是 portal 的 .dsc-popover），事件要派发到它。
+    await hover('mouseover');
+    await sleep(40);
+    await hover('mouseover', '.dsc-quota-pop');
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-quota-refresh').click()");
     await sleep(60);
-    const tooSoon = await isOpen(page);
-    await sleep(220);
-    check('hover opens the panel after a short delay (a fly-over does not) without moving focus', tooSoon === false && (await isOpen(page)) && !(await focusedOn(page, '.dsc-popover')), { tooSoon });
-    await hover('mouseout');
-    await sleep(120);
-    check('moving away starts a grace period before the hover panel closes', await isOpen(page));
-    await sleep(250);
-    check('…and closes once the pointer has left for good', !(await isOpen(page)));
-    await hover('mouseover');
-    await sleep(260);
+    const afterClickInside = await isOpen(page);
+    await hover('mouseout', '.dsc-quota-pop');
+    await sleep(190);
+    check('clicking inside the panel does not pin it: it stays open while hovered and closes ~100ms after the pointer leaves', afterClickInside && !(await isOpen(page)), { afterClickInside });
+    // 指针不在圆环上时点一下：打开并把焦点移进面板（触屏 / 键盘的稳定入口）。
     await page.evaluate(`document.querySelector(${JSON.stringify(RING)}).click()`);
-    await sleep(200);
-    const pinned = { expanded: await page.evaluate(`document.querySelector(${JSON.stringify(RING)}).getAttribute('aria-expanded')`), focusInPanel: await page.evaluate('Boolean(document.activeElement && document.activeElement.closest(".dsc-popover"))') };
+    await sleep(250);
+    const clicked = { expanded: await page.evaluate(`document.querySelector(${JSON.stringify(RING)}).getAttribute('aria-expanded')`), focusInPanel: await page.evaluate('Boolean(document.activeElement && document.activeElement.closest(".dsc-popover"))') };
+    check('clicking the ring (no pointer on it) opens it and moves focus in', clicked.expanded === 'true' && clicked.focusInPanel, clicked);
+    await hover('mouseover');
+    await sleep(40);
     await hover('mouseout');
-    await sleep(300);
-    check('clicking the ring pins the hover panel (focus moves in) and moving the mouse away no longer closes it', pinned.expanded === 'true' && pinned.focusInPanel && (await isOpen(page)), pinned);
+    await sleep(190);
+    check('pointer back on the ring returns it to hover behaviour → closes ~100ms after leaving again', !(await isOpen(page)));
+    await page.evaluate(`document.querySelector(${JSON.stringify(RING)}).click()`);
+    await sleep(40);
     await page.evaluate(`document.querySelector(${JSON.stringify(RING)}).click()`);
     await sleep(150);
-    check('clicking the ring again closes it', !(await isOpen(page)));
+    check('clicking the ring toggles: open, then closed', !(await isOpen(page)));
 
     // 焦点先落在别处，再按 Tab 挪到圆环上（圆环若已有焦点，再 focus 不会派发 focus 事件）。
     await page.evaluate("document.querySelector('#model .dsc-modeltrigger').focus()");

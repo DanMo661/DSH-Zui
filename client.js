@@ -2043,9 +2043,8 @@
       /** ZCode context 环的几何（ai-elements/context.tsx）：viewBox 24、r 10、stroke 4，圆心在 12,12；这里缩到 18px。 */
       const QUOTA_RING = { size: 18, center: 12, radius: 10, stroke: 4 };
       const QUOTA_RING_LENGTH = 2 * Math.PI * QUOTA_RING.radius;
-      /** 悬停多久算「想看」（150ms，掠过工具栏不弹）；移开后留多久给指针挪进面板（200ms）。 */
-      const QUOTA_HOVER_OPEN_MS = 150;
-      const QUOTA_HOVER_CLOSE_MS = 200;
+      /** 悬停手感（用户定的）：一放上去就开；移开 100ms 内收，不管在面板里点没点过。 */
+      const QUOTA_HOVER_CLOSE_MS = 100;
 
       /** 已用比例的色彩阈值（本插件自定，不是 ZCode 的）：<60 绿、60–85 黄、≥85 红。 */
       function quotaTone(used) {
@@ -2300,7 +2299,7 @@
       }
 
       /** 额度面板：标题行（标题 · 套餐档位 · 刷新）/ 状态行 / 每个存在的窗口一行 / 底部「打开官方用量页」。 */
-      function QuotaPanel({ quota, t, lang, onRefresh, onClose, onEnter, onLeave, onPin }) {
+      function QuotaPanel({ quota, t, lang, onRefresh, onClose, onEnter, onLeave }) {
         const locale = localeOf(lang);
         // hourCycle h23：中午 12 点是 12:00 而不是 00:00，也不带 AM/PM。
         const clock = (ms) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -2330,7 +2329,7 @@
         }
         return h(
           'div',
-          { className: 'dsc-quota-pop', onMouseEnter: onEnter, onMouseLeave: onLeave, onPointerDown: onPin },
+          { className: 'dsc-quota-pop', onMouseEnter: onEnter, onMouseLeave: onLeave },
           h(
             'div',
             { className: 'dsc-quota-head' },
@@ -2364,8 +2363,8 @@
 
       /**
        * 额度圆环（模型触发器左侧）：固定的 ghost 按钮，盒子的宽高不随数字 / 状态变（见 CSS 的 .dsc-quota）。
-       * 悬停（150ms 后）/ 键盘 Tab 聚焦 / 点击都能打开面板；悬停打开的移开 200ms 后收起，在面板里点过一下就钉住
-       * （只在点外面 / Escape / 再点圆环时关）。点击打开的把焦点移进面板（Popover 的默认行为），悬停 / 聚焦打开的不动焦点。
+       * 鼠标一放上去面板就出来；从圆环或面板移开 100ms 后收起，点没点过面板里的内容都一样（用户定的手感）。
+       * 点圆环只切换开 / 关（给触屏用）；键盘 Tab 聚焦打开、切走关闭；点击打开的把焦点移进面板，悬停 / 聚焦打开的不动焦点。
        * 数字与弧长都是 5 小时窗口的已用百分比；状态：加载中（环变暗、无数字）、stale（照常显示，面板里标过期）、
        * 没有快照的错误（环变暗 + 感叹号，title 是错误信息）、两条路由都不在 / 未配置 / 没有任何窗口（不渲染）。
        */
@@ -2418,19 +2417,18 @@
         const state = !snap ? (quota.error ? 'error' : 'loading') : 'ok';
         const shown = !snap ? (quota.error ? '!' : '') : used === null ? '' : used + '%';
         const aria = used === null ? t('quota.ariaPlain') : t('quota.aria', { pct: used });
-        const openAs = (next) => {
+        const setIfOpen = (next) => {
           clearTimeout(hoverTimer.current);
           if (reasonRef.current === null) set(next);
         };
+        // 悬停打开的：圆环和面板任一处移开 100ms 后收（进面板就取消）；在面板里点过也照收——用户明确
+        // 要的是「移出去 0.1s 就消失，不论点不点击里面的内容」。点圆环本身不再钉住，只切换开 / 关。
         const armClose = () => {
           if (reasonRef.current !== 'hover') return;
           clearTimeout(hoverTimer.current);
           hoverTimer.current = setTimeout(close, QUOTA_HOVER_CLOSE_MS);
         };
         const cancelClose = () => clearTimeout(hoverTimer.current);
-        const pin = () => {
-          if (reasonRef.current === 'hover') set('click');
-        };
         return h(
           React.Fragment,
           null,
@@ -2450,20 +2448,23 @@
               'data-dim': snap ? undefined : 'true',
               onMouseEnter: () => {
                 cancelClose();
-                if (reasonRef.current === null) hoverTimer.current = setTimeout(() => openAs('hover'), QUOTA_HOVER_OPEN_MS);
+                // 鼠标回到圆环上：点开的那种也回到悬停态，移开照样 0.1s 收。
+                if (reasonRef.current === null) set('hover');
+                else if (reasonRef.current === 'click') set('hover');
               },
               onMouseLeave: armClose,
               onFocus: () => {
                 const viaTab = tabbing.current;
                 tabbing.current = false;
-                if (viaTab) openAs('focus');
+                if (viaTab) setIfOpen('focus');
               },
               onBlur: () => {
                 if (reasonRef.current === 'focus') close();
               },
               onClick: () => {
-                // 已钉住 → 收起；悬停 / 聚焦打开的 → 点一下钉住（焦点移进面板）。
-                if (reasonRef.current === 'click') close();
+                // 点圆环只切换：悬停态下点一下收起；已收起（比如移开后 100ms 内又点回来）再打开并钉住，
+                // 这样键盘和触屏用户仍然有稳定的打开方式。指针一旦回到圆环或面板上，就恢复成悬停态。
+                if (reasonRef.current !== null) close();
                 else {
                   cancelClose();
                   set('click');
@@ -2490,9 +2491,12 @@
                 void quota.refresh(true);
               },
               onClose: close,
-              onEnter: cancelClose,
+              onEnter: () => {
+                cancelClose();
+                // 指针从圆环挪进面板（中间隔着 8px）：按悬停态继续，移开照收。
+                if (reasonRef.current === null || reasonRef.current === 'click') set('hover');
+              },
               onLeave: armClose,
-              onPin: pin,
             }),
           ),
         );
