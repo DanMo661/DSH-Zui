@@ -1310,6 +1310,10 @@
         const [open, setOpen] = useState(false);
         const [providerId, setProviderId] = useState(null);
         const [errorText, setErrorText] = useState(null);
+        // 拖动滑杆时的乐观档位：onChange 只改本地视觉（滑块跟手），
+        // pointerup/keyup 提交；1.5s 未被快照确认自动回弹，关面板复位。
+        const [pendingEffort, setPendingEffort] = useState(null);
+        const pendingTimer = useRef(null);
         const anchorRef = useRef(null);
         const errorTimer = useRef(null);
         useEffect(() => () => clearTimeout(errorTimer.current), []);
@@ -1351,6 +1355,36 @@
           ...reasoning.efforts.map((level) => ({ key: level.id, effort: level.id, label: level.name })),
         ];
         const totalModels = state.groups.reduce((sum, group) => sum + group.models.length, 0);
+        const baseEffortIndex = Math.max(0, effortPills.findIndex((pill) => pill.effort === effectiveEffort));
+        const effIndex = pendingEffort ?? baseEffortIndex;
+        const effNameShown = effortPills[effIndex] ? effortPills[effIndex].label : effortName;
+        // 快照追平拖动档位 → 立即清 pending；1.5s 兜底回弹防卡死；关面板复位。
+        useEffect(() => {
+          if (pendingEffort !== null && pendingEffort === baseEffortIndex) {
+            clearTimeout(pendingTimer.current);
+            setPendingEffort(null);
+          }
+        }, [pendingEffort, baseEffortIndex]);
+        useEffect(() => {
+          if (!open) {
+            clearTimeout(pendingTimer.current);
+            setPendingEffort(null);
+          }
+        }, [open]);
+        const dragTo = (index) => {
+          clearTimeout(pendingTimer.current);
+          setPendingEffort(index);
+        };
+        const commitEffort = (index) => {
+          const pill = effortPills[index];
+          if (!pill || !current) {
+            setPendingEffort(null);
+            return;
+          }
+          clearTimeout(pendingTimer.current);
+          pendingTimer.current = setTimeout(() => setPendingEffort(null), 1500);
+          chooseEffort(pill.effort);
+        };
 
         if (!available || !directory) return null;
 
@@ -1522,16 +1556,16 @@
                     { className: 'dsc-modelpop-foot' },
                     h('div', { className: 'dsc-modelpop-efforthead' },
                       h('span', { className: 'dsc-modelpop-footlabel' }, t('model.effort')),
-                      h('span', { className: 'dsc-modelpop-effortvalue' }, effortName ?? '')),
+                      h('span', { className: 'dsc-modelpop-effortvalue' }, effNameShown ?? '')),
                     effortPills.length > 1
                       ? h(EffortSlider, {
                           levels: effortPills,
-                          valueIndex: Math.max(0, effortPills.findIndex((pill) => pill.effort === effectiveEffort)),
-                          onCommit: (index) => chooseEffort(effortPills[index] ? effortPills[index].effort : undefined),
+                          valueIndex: effIndex,
+                          onPreview: dragTo,
+                          onCommit: commitEffort,
                           disabled: !current,
-                          gated: busy,
                           ariaLabel: t('model.effort'),
-                          valueName: effortName,
+                          valueName: effNameShown,
                           highspeed: isHighspeedModel(currentModel),
                         })
                       : null,
@@ -1621,24 +1655,23 @@
 
       /**
        * 思考强度滑杆——ZCode composer-thought-slider 移植（紧凑档：28px 交互区、14px 轨道、22px 滑块）。
-       * 交互语义照抄 ZCode 生产版：onChange 直接提交（chooseEffort 里有同值防抖），
-       * pointerup/keyup 补一次最终提交；busy 期间只用 aria-disabled + data-disabled 做门控
-       * （disabled 属性会移走焦点、打断连续拖动），pointerdown 在门控期 preventDefault 防跳档。
-       * 气泡外层满宽做位移（104%→-4% 相对满宽）、内层白色圆点，top 映射进 14px 轨道；
-       * 渐变只在最高档淡入；GLM FlashX/Highspeed 走蓝→紫变体。
+       * 交互协议（乐观 UI + 回滚）：
+       *   onChange → onPreview（本地 pending 档位，滑块立即跟手）；
+       *   pointerup/keyup → onCommit（提交 RPC，面板保持打开）。
+       * pending 必须存在：value 绑定的是快照已提交档位，流式期间任何无关 re-render
+       * 都会把受控 input 打回旧值——没有 pending，滑块就会在手底下往回弹。
+       * 提交后 1.5s 未被快照确认则自动回弹（失败/超时都不卡死）；快照追平立即归位。
        */
-      function EffortSlider({ levels, valueIndex, onCommit, disabled, gated, ariaLabel, valueName, highspeed }) {
+      function EffortSlider({ levels, valueIndex, onPreview, onCommit, disabled, ariaLabel, valueName, highspeed }) {
         const frac = levels.length > 1 ? valueIndex / (levels.length - 1) : 0;
         const atMax = valueIndex === levels.length - 1;
         const off = disabled ?? false;
-        const busy = gated ?? false;
-        const dead = off || busy;
-        const filled = !dead;
+        const filled = !off;
         const commit = (event) => {
-          if (busy) return;
+          if (off) return;
           if (typeof onCommit === 'function') onCommit(Number(event.target.value));
         };
-        return h('div', { className: 'dsc-slider', 'data-disabled': dead ? 'true' : undefined, 'data-gated': busy ? 'true' : undefined },
+        return h('div', { className: 'dsc-slider', 'data-disabled': off ? 'true' : undefined },
           h('div', { key: 'visual', className: 'dsc-slider-visual', 'aria-hidden': true },
             h('div', { className: 'dsc-slider-track' },
               h('div', {
@@ -1684,11 +1717,9 @@
             'aria-label': ariaLabel,
             'aria-valuetext': valueName,
             disabled: off,
-            'aria-disabled': busy ? 'true' : undefined,
-            onPointerDown: (event) => {
-              if (busy) event.preventDefault();
+            onChange: (event) => {
+              if (typeof onPreview === 'function') onPreview(Number(event.target.value));
             },
-            onChange: commit,
             onPointerUp: commit,
             onKeyUp: commit,
           }),
@@ -1720,6 +1751,8 @@
         const [providerId, setProviderId] = useState(null);
         const [errorText, setErrorText] = useState(null);
         const [teamPending, setTeamPending] = useState(false);
+        const [pendingEffort, setPendingEffort] = useState(null);
+        const pendingTimer = useRef(null);
         const anchorRef = useRef(null);
         const errorTimer = useRef(null);
         useEffect(() => () => clearTimeout(errorTimer.current), []);
@@ -1745,6 +1778,35 @@
         const triggerLabel = vm.effortName ? modelLabel + ' · ' + vm.effortName : modelLabel;
         const aria = vm.effortName ? t('model.ariaEffort', { model: modelLabel, effort: vm.effortName }) : t('model.aria', { model: modelLabel });
         const totalModels = state.groups.reduce((sum, group) => sum + group.models.length, 0);
+        const baseEffortIndex = Math.max(0, vm.effortPills.findIndex((pill) => pill.effort === vm.effectiveEffort));
+        const effIndex = pendingEffort ?? baseEffortIndex;
+        const effNameShown = vm.effortPills[effIndex] ? vm.effortPills[effIndex].label : vm.effortName;
+        useEffect(() => {
+          if (pendingEffort !== null && pendingEffort === baseEffortIndex) {
+            clearTimeout(pendingTimer.current);
+            setPendingEffort(null);
+          }
+        }, [pendingEffort, baseEffortIndex]);
+        useEffect(() => {
+          if (!open) {
+            clearTimeout(pendingTimer.current);
+            setPendingEffort(null);
+          }
+        }, [open]);
+        const dragTo = (index) => {
+          clearTimeout(pendingTimer.current);
+          setPendingEffort(index);
+        };
+        const commitEffort = (index) => {
+          const pill = vm.effortPills[index];
+          if (!pill || !vm.current) {
+            setPendingEffort(null);
+            return;
+          }
+          clearTimeout(pendingTimer.current);
+          pendingTimer.current = setTimeout(() => setPendingEffort(null), 1500);
+          chooseEffort(pill.effort);
+        };
         const activeId = providerId ?? (vm.current ? vm.current.provider : null) ?? (vm.ordered[0] ? vm.ordered[0].id : null);
         const activeGroup = vm.ordered.find((group) => group.id === activeId) ?? vm.ordered[0] ?? null;
         const badgeFor = (model) => (model.badge ? h('span', { className: 'dsc-badge', 'data-tone': model.badge.tone }, badgeText(null, model.badge.text)) : null);
@@ -1887,16 +1949,16 @@
                     { className: 'dsc-modelpop-foot' },
                     h('div', { className: 'dsc-modelpop-efforthead' },
                       h('span', { className: 'dsc-modelpop-footlabel' }, t('model.effort')),
-                      h('span', { className: 'dsc-modelpop-effortvalue' }, vm.effortName ?? '')),
+                      h('span', { className: 'dsc-modelpop-effortvalue' }, effNameShown ?? '')),
                     vm.effortPills.length > 1
                       ? h(EffortSlider, {
                           levels: vm.effortPills,
-                          valueIndex: Math.max(0, vm.effortPills.findIndex((pill) => pill.effort === vm.effectiveEffort)),
-                          onCommit: (index) => chooseEffort(vm.effortPills[index] ? vm.effortPills[index].effort : undefined),
+                          valueIndex: effIndex,
+                          onPreview: dragTo,
+                          onCommit: commitEffort,
                           disabled: !vm.current,
-                          gated: busy,
                           ariaLabel: t('model.effort'),
-                          valueName: vm.effortName,
+                          valueName: effNameShown,
                           highspeed: isHighspeedModel(vm.currentModel),
                         })
                       : null,
