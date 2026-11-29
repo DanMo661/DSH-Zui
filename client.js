@@ -329,7 +329,7 @@
     '.dsc-modelpop-main .dsc-mrow{width:auto}',
     '.dsc-mrow{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
     '@media(hover:hover){.dsc-mrow:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
-    '.dsc-mrow[aria-checked=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);font-weight:500}',
+    '.dsc-mrow[aria-checked=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
     '.dsc-mrow[disabled]{opacity:.55;cursor:default}',
     '.dsc-mrow-copy{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden}',
     '.dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
@@ -1012,6 +1012,20 @@
         // 开面板后实测一次：面板中心没对准胶囊中心（>8px，比如页面残留旧样式表、引擎
         // 对 anchor() 的实现有差异）就整体切到 JS 定位，宁可多一层兜底也不歪着显示。
         const [forceJs, setForceJs] = useState(false);
+        // 打开期间冻结面板宽度：内容变化（选中态、列表刷新）不再改变盒子宽度，
+        // translate:-50% 居中锚定就不会带着面板左右跳（用户看到的「震」）。
+        const [pinnedWidth, setPinnedWidth] = useState(null);
+        useLayoutEffect(() => {
+          if (!open) {
+            setPinnedWidth(null);
+            return undefined;
+          }
+          const raf = requestAnimationFrame(() => {
+            const panel = panelRef.current;
+            if (panel && panel.offsetWidth > 0) setPinnedWidth(panel.offsetWidth);
+          });
+          return () => cancelAnimationFrame(raf);
+        }, [open]);
         const fallback = fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled: !CSS_ANCHOR || forceJs });
         const clampShift = usePopoverClamp({ open, anchorRef, panelRef, enabled: CSS_ANCHOR && !forceJs });
         useLayoutEffect(() => {
@@ -1053,6 +1067,7 @@
         } else {
           style = { ...(fallback || { visibility: 'hidden', left: 0, top: 0 }), translate: 'none' };
         }
+        if (pinnedWidth !== null) style.width = pinnedWidth + 'px';
         return ReactDOM.createPortal(
           h('div', { ref: panelRef, className: cls('dsc-popover', wide && 'dsc-popover--wide'), role: 'dialog', 'aria-label': label, 'data-window-drag-exclude': '', style }, children),
           document.body,
