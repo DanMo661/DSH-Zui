@@ -21,7 +21,7 @@
   "author": "DanMo661",
   "repository": {
     "type": "git",
-    "url": "https://github.com/DanMo661/DSH-Zui.git"
+    "url": "git+https://github.com/DanMo661/DSH-Zui.git"
   },
   "homepage": "https://github.com/DanMo661/DSH-Zui#readme",
   "bugs": "https://github.com/DanMo661/DSH-Zui/issues",
