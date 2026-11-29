@@ -3,14 +3,20 @@
  *
  * 把输入框上方那块 Todo dock 换成一行 ZCode 风格的「状态胶囊」：
  *
- *   [☑ 处理中 2/5]   [😀😀😀 ··· 已完成 32]
+ *   [☑ 处理中 2/5]   [😀😀 ··· 活跃中 2]      ← 有子智能体在跑
+ *                    [✓✓ ··· 已完成 2]        ← 本轮会话结束后弹上来的总结
  *
  * - 待办胶囊：标签（处理中 / 待处理 / 已完成）+ 完成数，点开是完整待办列表。
- * - 智能体胶囊：最多三枚子智能体头像（运行中 / 完成 / 等待各有表情和徽标）+ 计数。
- *   点开是常驻名册（运行中与已结束的子智能体、后台任务，跑完不消失），
- *   以及「子智能体目录」「工作流目录」两个下钻入口；全部完成时显示各类用量小结。
+ * - 活动胶囊（三态，见 deriveActivity）：
+ *     live    有子智能体 / 后台任务 / 工作流在跑：运行中的头像 + 活跃中 N，点开是运行名册；
+ *     summary 本轮会话结束后：本轮用量小结 + 已结束的子智能体 / 任务 + 目录入口；
+ *     none    本轮没活动：不画。下一次发送时总结清掉。
+ *   出场从输入框下方弹上来、退场沉回输入框之下（ZCode ConversationBottomDockTransition）。
  * - 对话流：以 priority −1 接管 `tool.call.toolview` 的 subagent / subagent_fork，
- *   在派发子代理的那一步渲染带实时头像与计时的卡片。
+ *   在派发子代理的那一步渲染带实时头像与计时的卡片；派发瞬间卡片到场（ZCode .wf-arrive）。
+ * - 权限模式配色：在 `conversation.input.permission` 的同一选举格里包一层宿主自己的触发器，
+ *   按 ZCode display.tsx 的规则给「完全权限」等着色（见 renderPermissionSeat）。
+ * - 模型座位：接管 `conversation.input.model`，ZCode 双栏面板 + 思考强度滑杆（见 ModelSeat）。
  *
  * 接入方式：ui-conversation 把内置 Todo dock 注册在 list slot
  * `conversation.input.dock`、id 为 `todo`。list slot 按 priority 升序排列、
@@ -23,11 +29,12 @@
  * - `useProjection("todos")`                      待办列表（tool-todo 投影）
  * - `useSessions(s => s.projectionsBySession)`    各会话的 `subagentCatalog` 投影
  * - `useSessions(s => s.byId)`                    子会话摘要（标题、耗时、完成状态）
- * - `useSessionStatus()`                          统一运行状态
- * - `useConversation(s => s.views.get("chat"))`   对话节点里的 workflow-run 记录
+ * - `useSessionStatus()`                          统一运行状态（回合边界）
+ * - `useProjection("permissions")`                当前权限模式
+ * - `useConversation(s => s.views.get("chat"))`   对话节点里的 workflow-run / 工具调用记录
  * - `ctx.jobs`（可选）                             后台任务名册
  *
- * 视觉参考 ZCode 的 ConversationStatusPanel（Apache-2.0，见 NOTICE.md）。
+ * 视觉与动效参考 ZCode（Apache-2.0，见 NOTICE.md）。
  */
 (function () {
   'use strict';
@@ -56,9 +63,12 @@
       'todo.title': '待办事项',
       'todo.empty': '暂无待办',
       'activity.running': '活跃中',
-  'model.switched': '已从 {from} 切换至 {to}',
+      'model.switched': '已从 {from} 切换至 {to}',
       'activity.completed': '已完成',
+      'activity.stopped': '已停止',
+      'activity.failed': '失败',
       'activity.title': '智能体活动',
+      'activity.summaryTitle': '本轮活动总结',
       'agent.running': '运行中',
       'agent.done': '已完成',
       'agent.ended': '已结束',
@@ -75,8 +85,8 @@
       'mode.unknown': '模式未知',
       'directory.subagent': '子智能体目录',
       'directory.workflow': '工作流目录',
-  'directory.commands': '命令目录',
-  'directory.more': '更早的 {count} 条未列出',
+      'directory.commands': '命令目录',
+      'directory.more': '更早的 {count} 条未列出',
       'directory.back': '返回',
       'directory.loading': '正在加载…',
       'directory.empty': '这里还没有子智能体',
@@ -109,7 +119,7 @@
       'model.sessionInUse': '当前会话已被占用，可能是其他正在运行的 DSH 导致的，请退出其他正在运行的 DSH 后重试。',
       'model.accountProvider': 'DeepSeek 账号',
       'model.count': '{count} 个模型',
-  'model.providers': '模型服务',
+      'model.providers': '模型服务',
       'team.toggle': '启用智能体团队协作',
       'trigger.request': '收到执行请求',
       'trigger.continue': '收到继续请求',
@@ -137,9 +147,12 @@
       'todo.title': 'Tasks',
       'todo.empty': 'No to-dos yet',
       'activity.running': 'Active',
-  'model.switched': 'Switched from {from} to {to}',
+      'model.switched': 'Switched from {from} to {to}',
       'activity.completed': 'Done',
+      'activity.stopped': 'Stopped',
+      'activity.failed': 'Failed',
       'activity.title': 'Agent activity',
+      'activity.summaryTitle': 'Turn summary',
       'agent.running': 'Running',
       'agent.done': 'Completed',
       'agent.ended': 'Ended',
@@ -156,8 +169,8 @@
       'mode.unknown': 'unknown mode',
       'directory.subagent': 'Subagent directory',
       'directory.workflow': 'Workflow directory',
-  'directory.commands': 'Command directory',
-  'directory.more': '{count} earlier entries not shown',
+      'directory.commands': 'Command directory',
+      'directory.more': '{count} earlier entries not shown',
       'directory.back': 'Back',
       'directory.loading': 'Loading…',
       'directory.empty': 'No subagents yet',
@@ -190,7 +203,7 @@
       'model.sessionInUse': 'This session is already in use. Quit other running DSH instances and try again.',
       'model.accountProvider': 'DeepSeek Account',
       'model.count': '{count} models',
-  'model.providers': 'Providers',
+      'model.providers': 'Providers',
       'team.toggle': 'Enable agent team collaboration',
       'trigger.request': 'Received a run request',
       'trigger.continue': 'Received a continue request',
@@ -216,7 +229,21 @@
   const CSS = [
     // ---- 状态行：宽度与内置 Todo / Goal dock 对齐输入卡片 ----
     '.dsc-row{box-sizing:border-box;flex:none;position:relative;width:calc(100% - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-side-clearance,16px) - var(--dsh-composer-dock-inset,8px) - var(--dsh-composer-dock-inset,8px) - var(--dsh-composer-dock-inset,8px) - var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,780px) - 4 * var(--dsh-composer-dock-inset,8px));margin:0 auto;padding:0 0 2px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;line-height:20px;container-type:inline-size}',
+    '.dsc-row:empty{display:none}',
     '.dsc-capsule-wrap{display:inline-flex;min-width:0;max-width:100%}',
+    // ---- 胶囊出场 / 退场（ZCode ConversationBottomDockTransition 原样移植）----
+    // 从输入框下方 32px 弹上来（缩放 .96→1，260ms），退场沉回输入框之下（.97，180ms）；
+    // 曲线 [0.23,1,0.32,1]，原点在底边。退场期间整块不可点（元素带 inert）。
+    '.dsc-presence{transform-origin:bottom}',
+    '.dsc-presence[data-phase=enter]{animation:dsc-dock-in 260ms cubic-bezier(.23,1,.32,1) both;will-change:transform,opacity}',
+    '.dsc-presence[data-phase=exit]{animation:dsc-dock-out 180ms cubic-bezier(.23,1,.32,1) both;will-change:transform,opacity;pointer-events:none}',
+    '@keyframes dsc-dock-in{from{opacity:0;transform:translate3d(0,32px,0) scale(.96)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}',
+    '@keyframes dsc-dock-out{from{opacity:1;transform:translate3d(0,0,0) scale(1)}to{opacity:0;transform:translate3d(0,32px,0) scale(.97)}}',
+    '@media (prefers-reduced-motion:reduce){.dsc-presence[data-phase=enter],.dsc-presence[data-phase=exit]{animation:none}}',
+    // ---- 到场（ZCode .wf-arrive）：opacity 0 + 上移 4px 起步，200ms，曲线 (.22,.61,.36,1) ----
+    '.dsc-arrive{animation:dsc-arrive 200ms cubic-bezier(.22,.61,.36,1)}',
+    '@keyframes dsc-arrive{from{opacity:0;transform:translateY(4px)}}',
+    '@media (prefers-reduced-motion:reduce){.dsc-arrive{animation:none}}',
     // ---- 胶囊 ----
     '.dsc-capsule{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:32px;min-width:0;max-width:100%;padding:0 10px 0 8px;border:0.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);box-shadow:var(--dsw-elevation-panel);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:20px;white-space:nowrap;cursor:pointer;transition:background .12s ease,border-color .12s ease;anchor-name:var(--dsc-anchor)}',
     '@media(hover:hover){.dsc-capsule:hover{border-color:var(--dsw-alias-border-l3);--dsc-face-ring:var(--dsw-alias-interactive-bg-hover)}}',
@@ -236,12 +263,39 @@
     '.dsc-stack-slot:last-child{width:16px}',
     '.dsc-stack-slot>.dsc-face{position:absolute;left:0;top:0}',
     '.dsc-more{flex:none;margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:5px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-tertiary)}',
-    '.dsc-face{--dsc-face-eye:rgba(255,255,255,.94);--dsc-face-ring:var(--dsw-specific-menu);display:block;flex:none;overflow:visible}',
-    '.dsc-face-eyes{transform-origin:10px 9px}',
-    '.dsc-face[data-state=running] .dsc-face-eyes{animation:dsc-blink 3.4s ease-in-out infinite}',
+    // ---- 瓦片脸动作（ZCode .wf-face 原样移植，只换前缀）----
+    // 机身永远静止，动作只作用于眼睛：.dsc-face-eyes 负责左右巡视（360ms 过渡），
+    // .dsc-face-bounce 负责跳 / 浮 / 抖，.dsc-face-lids 负责眨眼与换表情（纵向压扁），
+    // .dsc-face-closed 在闭眼那一瞬画横胶囊，避免圆角被压成细线。
+    // 表情由 data-expression 决定：同一组里七套眼睛只显示匹配的那一套。
+    '.dsc-face{--dsc-face-eye:rgba(255,255,255,.94);--dsc-face-ring:var(--dsw-specific-menu);--dsc-face-x:0px;--dsc-face-y:0px;display:block;flex:none;overflow:visible}',
+    '.dsc-face-eyes{transform:translate(var(--dsc-face-x),var(--dsc-face-y));transition:transform 360ms ease-in-out}',
+    '.dsc-face-bounce{transform-origin:10px 10px}',
+    '.dsc-face-lids{transform-box:fill-box;transform-origin:center}',
+    '.dsc-face [data-eye-expression]{display:none}',
+    '.dsc-face[data-expression=dots] [data-eye-expression=dots],.dsc-face[data-expression=pill] [data-eye-expression=pill],.dsc-face[data-expression=happy] [data-eye-expression=happy],.dsc-face[data-expression=sleepy] [data-eye-expression=sleepy],.dsc-face[data-expression=focused] [data-eye-expression=focused],.dsc-face[data-expression=sad] [data-eye-expression=sad],.dsc-face[data-expression=confused] [data-eye-expression=confused]{display:inline}',
+    '.dsc-face[data-motion=blink] .dsc-face-lids{animation:dsc-face-blink var(--dsc-face-blink-time,230ms) ease-in-out var(--dsc-face-blinks,2)}',
+    '.dsc-face[data-motion=morph] .dsc-face-lids{animation:dsc-face-morph 180ms ease-in-out}',
+    '.dsc-face[data-motion=hop] .dsc-face-bounce{animation:dsc-face-hop 240ms ease-in-out var(--dsc-face-hops,2)}',
+    '.dsc-face-closed{opacity:0}',
+    '.dsc-face[data-motion=blink] .dsc-face-closed{animation:dsc-face-closed-blink var(--dsc-face-blink-time,230ms) ease-in-out var(--dsc-face-blinks,2)}',
+    '.dsc-face[data-motion=morph] .dsc-face-closed{animation:dsc-face-closed-morph 180ms ease-in-out}',
+    '@keyframes dsc-face-blink{0%,70%,100%{transform:scaleY(1);opacity:1}35%{transform:scaleY(.333333);opacity:0}}',
+    '@keyframes dsc-face-closed-blink{0%,70%,100%{opacity:0}35%{opacity:1}}',
+    '@keyframes dsc-face-morph{0%,100%{transform:scaleY(1);opacity:1}40%,50%{transform:scaleY(.333333);opacity:0}}',
+    '@keyframes dsc-face-closed-morph{0%,100%{opacity:0}40%,50%{opacity:1}}',
+    '.dsc-face[data-motion=float] .dsc-face-bounce{animation:dsc-face-float 600ms ease-in-out var(--dsc-face-floats,1)}',
+    '.dsc-face[data-motion=shake] .dsc-face-bounce{animation:dsc-face-shake 90ms linear var(--dsc-face-shakes,3)}',
+    '@keyframes dsc-face-float{0%,100%{transform:translateY(0)}30%{transform:translateY(-.5px)}70%{transform:translateY(.5px)}}',
+    '@keyframes dsc-face-shake{0%,100%{transform:translate(0,0)}25%{transform:translate(-.9px,-.35px)}75%{transform:translate(.9px,.35px)}}',
+    '.dsc-face[data-motion=dots-wave] [data-eye-expression=dots] circle{animation:dsc-face-dot-float 500ms ease-in-out both}',
+    '.dsc-face[data-motion=dots-wave] [data-eye-expression=dots] circle:nth-child(2){animation-delay:200ms}',
+    '.dsc-face[data-motion=dots-wave] [data-eye-expression=dots] circle:nth-child(3){animation-delay:400ms}',
+    '@keyframes dsc-face-dot-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}',
+    '@keyframes dsc-face-hop{0%,100%{transform:translateY(0)}35%{transform:translateY(-1px)}70%{transform:translateY(.7px)}}',
+    // 等待中（还没跑过）的脸压暗一点，和正在跑的区分开。
     '.dsc-face[data-state=idle]{opacity:.82}',
-    '@keyframes dsc-blink{0%,90%,100%{transform:scaleY(1)}95%{transform:scaleY(.12)}}',
-    '@media (prefers-reduced-motion:reduce){.dsc-face[data-state=running] .dsc-face-eyes{animation:none}}',
+    '@media (prefers-reduced-motion:reduce){.dsc-face [data-eye-expression=dots] circle,.dsc-face-body,.dsc-face-lids,.dsc-face-closed,.dsc-face-eyes,.dsc-face-bounce{animation:none;transition:none}}',
     // ---- 浮层：portal 到 body，CSS 锚点定位（与 DSH 自带菜单同一机制）----
     // 触发胶囊带 --dsc-anchor 变量（CSS 里展开为 anchor-name），portal 出来的面板带
     // position-anchor，用 left:anchor(center) + translate:-50% 把面板水平居中在胶囊
@@ -342,7 +396,7 @@
     '.dsc-badge{flex:none;display:inline-flex;align-items:center;padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:400;line-height:18px}',
     '.dsc-badge[data-tone=success]{color:var(--dsw-alias-state-success-primary)}',
     '.dsc-badge[data-tone=info],.dsc-badge[data-tone=brand]{color:var(--dsw-alias-brand-primary)}',
-    '.dsc-badge[data-tone=warning]{color:var(--dsw-alias-state-warning-primary)}',
+    '.dsc-badge[data-tone=warning]{color:var(--dsw-alias-state-warn-primary)}',
     // 底部区：标题行（推理等级 | 当前值）+ 滑杆，整行占满（ZCode ComposerEffortHeading 布局）。
     '.dsc-modelpop-foot{flex:none;display:flex;flex-direction:column;gap:3px;margin-top:3px;padding:6px 6px 0;border-top:0.5px solid var(--dsw-alias-border-l1)}',
     '.dsc-modelpop-efforthead{display:flex;align-items:center;gap:8px;min-width:0}',
@@ -384,6 +438,26 @@
     // ---- 以它为稳定选择器；仅当本插件的 dock 模型胶囊已挂载（body 标记类）时隐藏，
     // ---- 插件不在/卸载后原版座位自动恢复，功能不丢。
     'body.dsc-has-model-picker button[style*="--dsh-model-anchor"]{display:none !important}',
+    // ---- 权限模式触发器配色（ZCode chat-input-toolbar/display.tsx）----
+    // ZCode 规则：高权限档（full-access / yolo / bypassPermissions）的文字与图标**持续**保持
+    // warning 色，hover 与展开都不回退；guarded 档用 icon-blue；其余档默认色。
+    // 色值照抄 ZCode 主题 token（theme-zai-light / theme-zai-dark），DSH 深色靠 body[data-ds-dark-theme] 切换：
+    //   danger-full-access 完全权限 → --color-warning（ZCode 原配）
+    //   workspace-write    工作区内修改 → --color-icon-blue（对应 ZCode 的 guarded 档）
+    //   read-only          仅可查看 → --color-success（ZCode 没有对应的彩色档，自定：最安全 = 绿）
+    //   auto               自动审查 → --color-terminal-bright-magenta（ZCode 无此档，自定：实验性的 AI 审查 = 紫）
+    // 宿主自定义的其他预设不着色（ZCode 对未知档同样回默认色）。
+    // 用后代选择器而不是 `>`：宿主的 Menu 组件若在锚点外再包一层，着色照样命中；
+    // 下拉菜单与风险确认框都 portal 到 body，不是后代，不会被带色。
+    '.dsc-perm{display:contents}',
+    '.dsc-perm[data-dsc-perm=full] button:not(:disabled){color:#e07b00}',
+    '.dsc-perm[data-dsc-perm=write] button:not(:disabled){color:#0066dd}',
+    '.dsc-perm[data-dsc-perm=read] button:not(:disabled){color:#1e8a3e}',
+    '.dsc-perm[data-dsc-perm=auto] button:not(:disabled){color:#9e77ed}',
+    'body[data-ds-dark-theme] .dsc-perm[data-dsc-perm=full] button:not(:disabled){color:#ff8a30}',
+    'body[data-ds-dark-theme] .dsc-perm[data-dsc-perm=write] button:not(:disabled){color:#80beff}',
+    'body[data-ds-dark-theme] .dsc-perm[data-dsc-perm=read] button:not(:disabled){color:#46bf72}',
+    'body[data-ds-dark-theme] .dsc-perm[data-dsc-perm=auto] button:not(:disabled){color:#a888f2}',
     // ---- 思考强度滑杆（ZCode composer-thought-slider 移植，紧凑档）----
     // 几何：28px 容器内 14px 高轨道（top 7px）、白色 22px 滑块（top 3px）、
     // 填充宽 calc(11px + (100%-22px)*进度) 保证首尾档对齐档位圆点。
@@ -557,6 +631,8 @@
 
       const isLiveJob = (job) => Boolean(job) && (job.status === 'running' || job.status === 'stopping');
 
+      const normalizeText = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+
       /** 胶囊里的头像名额：先给运行中，其次已完成，再按创建时间新→旧；展示时已完成的在左。 */
       function pickAvatars(children) {
         const rank = (agent) => (agent.running ? 0 : agent.state === 'done' ? 1 : 2);
@@ -566,6 +642,169 @@
           .slice(0, MAX_AVATARS)
           .map((item) => item.agent)
           .sort((left, right) => Number(left.running) - Number(right.running));
+      }
+
+      // ------------------------------------------------------------------
+      // 本轮账本与活动胶囊的三态
+      // ------------------------------------------------------------------
+
+      /** ZCode ConversationBottomDockTransition 的退场时长：旧胶囊退完，新胶囊才进场。 */
+      const DOCK_EXIT_MS = 180;
+
+      const agentKey = (agent) => 'agent:' + agent.id;
+      const jobKey = (job) => 'job:' + String(job.id);
+      const runKey = (index) => 'wf:' + index;
+
+      /**
+       * 每个会话一本「本轮账本」，跨 dock 重挂（切走再切回会话）保留，页面刷新即清空。
+       * 记下本轮用到的子智能体 / 后台任务 / 工作流；下一次发送（空闲 → 运行）时清零
+       * ——对应 ZCode 的「已结束摘要保留到下次成功发送边界」。
+       */
+      const TURN_LEDGER = typeof Map === 'function' ? new Map() : null;
+
+      function ledgerOf(sessionId) {
+        let ledger = TURN_LEDGER ? TURN_LEDGER.get(sessionId) : undefined;
+        if (!ledger) {
+          ledger = { ids: new Set(), lastIdleAt: 0, since: 0, wasRunning: undefined };
+          if (TURN_LEDGER) TURN_LEDGER.set(sessionId, ledger);
+        }
+        return ledger;
+      }
+
+      /**
+       * 渲染期只做单调的「记下在跑的东西」（幂等，重放安全）；清零放在提交之后，
+       * 这样新一轮的第一个提交帧不会读到被清了一半的账本。
+       */
+      function useTurnLedger(sessionId, sessionRunning, agents, jobs, runs) {
+        const ledger = ledgerOf(sessionId);
+        const record = () => {
+          for (const agent of agents) if (agent.running) ledger.ids.add(agentKey(agent));
+          for (const job of jobs) ledger.ids.add(jobKey(job));
+          runs.forEach((run, index) => {
+            if (run.status === 'running') ledger.ids.add(runKey(index));
+          });
+          // 起跑后两帧之间就跑完的极短子智能体：按创建时间补记（只在亲眼看到回合起点时启用）。
+          if (ledger.since > 0) {
+            for (const agent of agents) if (agent.createdAt >= ledger.since) ledger.ids.add(agentKey(agent));
+          }
+        };
+        record();
+        ledger.lastIdleAt = sessionRunning ? ledger.lastIdleAt : Date.now();
+        useEffect(() => {
+          const was = ledger.wasRunning;
+          ledger.wasRunning = sessionRunning;
+          if (sessionRunning && was === false) {
+            ledger.ids.clear();
+            ledger.since = ledger.lastIdleAt || Date.now();
+            // 清账后立刻把此刻在跑的记回来：新账本在同一个提交帧里就是完整的，不用等下一次重渲染。
+            record();
+          }
+          // 依赖只有账本与回合状态：record 闭包随每次渲染更新，只在回合边界变化时重跑。
+        }, [ledger, sessionRunning]);
+        return ledger;
+      }
+
+      const JOB_RESULT = { completed: 'completed', killed: 'stopped', failed: 'failed' };
+      const WORKFLOW_RESULT = { completed: 'completed', cancelled: 'stopped', failed: 'failed', interrupted: 'stopped' };
+
+      /**
+       * 活动胶囊该画哪一态（ZCode ConversationStatusPanel 的 activities / endedActivities 模型）：
+       * - live    有在跑的子智能体 / 后台任务 / 工作流；
+       * - summary 回合已结束，且本轮用过子智能体 / 后台任务 / 工作流 →「已完成 N」总结。
+       *           子智能体全停、回合还没收尾的空档什么都不画——总结等本轮会话完成才出现；
+       * - none    本轮没有任何活动。
+       * 运行中的命令（根工具调用）既不点亮胶囊也不进总结：胶囊会出会退，每跑一条命令就
+       * 弹上来再沉下去，整个回合都在闪；命令留在命令目录里，胶囊在时从浮层进。
+       * 标签与计数沿用 ZCode 的 activityResult / activityCount 口径。
+       */
+      function deriveActivity({ agents, liveJobs, settledJobs, workflowRuns, sessionRunning, ledger }) {
+        const running = agents.filter((agent) => agent.running);
+        const activeRuns = workflowRuns.filter((run) => run.status === 'running');
+        const liveCount = running.length + liveJobs.length + activeRuns.length;
+        const known = (key) => ledger.ids.has(key);
+        const endedAgents = agents.filter((agent) => !agent.running && agent.state !== 'idle' && known(agentKey(agent)));
+        const endedJobs = settledJobs.filter((job) => known(jobKey(job)));
+        const endedRuns = workflowRuns.filter((run, index) => run.status !== 'running' && known(runKey(index)));
+        const results = [
+          // 子智能体只有「正常收尾 / 没正常收尾」两种事实，归到 completed / stopped。
+          ...endedAgents.map((agent) => (agent.state === 'done' ? 'completed' : 'stopped')),
+          ...endedJobs.map((job) => JOB_RESULT[job.status] ?? 'completed'),
+          ...endedRuns.map((run) => WORKFLOW_RESULT[run.status] ?? 'completed'),
+        ];
+        const failedCount = results.filter((result) => result === 'failed').length;
+        const completedCount = results.filter((result) => result === 'completed').length;
+        const turn = { endedAgents, endedJobs, endedRuns, failedCount, completedCount };
+        if (liveCount > 0) return { mode: 'live', label: 'activity.running', count: liveCount, avatars: running, ...turn };
+        if (sessionRunning || results.length === 0) return { mode: 'none', label: null, count: 0, avatars: EMPTY, ...turn };
+        // 有失败就是失败；一个成功都没有、又有被停掉的才算已停止；其余已完成。
+        const result = failedCount > 0 ? 'failed' : completedCount === 0 ? 'stopped' : 'completed';
+        // 计数沿用 ZCode 的「失败数优先、否则成功数」；只有被停掉的项时数停止项，不显示 0。
+        return { mode: 'summary', label: 'activity.' + result, count: failedCount || completedCount || results.length, avatars: pickAvatars(endedAgents), ...turn };
+      }
+
+      function sessionIsRunning(statuses, sessionId) {
+        let running;
+        try {
+          running = statuses && typeof statuses.get === 'function' ? statuses.get(sessionId)?.running : undefined;
+        } catch (error) {
+          running = undefined;
+        }
+        return running === true;
+      }
+
+      function reducedMotion() {
+        return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      }
+
+      /**
+       * 出场 / 退场编排（ZCode AnimatePresence mode="sync" 的最小等价）：
+       * `target` 是此刻该显示的 key（null = 什么都不显示）。key 变化时旧内容先播退场，
+       * 退场结束新内容再播入场——两者不同帧出现，行高不跳；从空到有直接进场。
+       * `build(key)` 给出该 key 的属性；退场期间沿用最后一帧好内容的属性（只把 `open` 关掉，
+       * 浮层没有锚点可依），且整块 inert（不可点、读屏忽略）。
+       */
+      function Presence({ target, exitMs, component, build }) {
+        const [view, setView] = useState(() => ({ key: target, phase: target === null ? 'idle' : 'enter' }));
+        const latest = useRef(target);
+        latest.current = target;
+        const frozen = useRef(null);
+        // 只在「它还是当前目标、且不在退场」时刷新内容：目标已经变走的那一帧不能再用新数据
+        // 画旧胶囊（否则会先闪一帧「活跃中 0」再沉下去），退场放的永远是最后一帧好内容。
+        if (target === view.key && view.phase !== 'exit') frozen.current = build(view.key);
+        useEffect(() => {
+          if (target === view.key) {
+            // 退场途中目标又变回来：撤销退场。
+            if (view.phase === 'exit') setView({ key: view.key, phase: 'idle' });
+            return undefined;
+          }
+          if (view.key === null) {
+            setView({ key: target, phase: target === null ? 'idle' : 'enter' });
+            return undefined;
+          }
+          if (view.phase !== 'exit') {
+            setView({ key: view.key, phase: 'exit' });
+            return undefined;
+          }
+          const wait = reducedMotion() ? 0 : exitMs;
+          const timer = setTimeout(() => {
+            setView({ key: latest.current, phase: latest.current === null ? 'idle' : 'enter' });
+          }, wait);
+          return () => clearTimeout(timer);
+        }, [target, view.key, view.phase, exitMs]);
+        if (view.key === null) return null;
+        const phase = view.phase;
+        const exiting = phase === 'exit' || target !== view.key;
+        return h(
+          'div',
+          {
+            className: cls('dsc-capsule-wrap dsc-presence'),
+            'data-phase': phase,
+            'data-presence': view.key,
+            inert: phase === 'exit' ? '' : undefined,
+            'aria-hidden': phase === 'exit' ? 'true' : undefined,
+          },
+          h(component, { key: view.key, ...frozen.current, open: exiting ? false : frozen.current?.open }),
+        );
       }
 
       // ------------------------------------------------------------------
@@ -630,8 +869,9 @@
             detail = raw;
           }
         }
-        detail = detail.replace(/\s+/g, ' ').trim().slice(0, 90);
-        return { id: String(key), name, running, detail };
+        const command = detail.replace(/\s+/g, ' ').trim();
+        // command 保留全文：任务名册里前台 shell 调用的任务 label 就是这条命令，用来把它从活动里剔除。
+        return { id: String(key), name, running, detail: command.slice(0, 90), command };
       }
 
       /** 对话快照里的根工具调用（运行命令）：运行中 + 已完成的按时间顺序。按快照身份缓存。 */
@@ -892,32 +1132,179 @@
         return (agent && (agent.id || agent.title || agent.label)) || '';
       }
 
+      // ------------------------------------------------------------------
+      // 瓦片脸（ZCode WorkflowAgentFace + workflow-face-motion 移植）
+      // 状态定义基础表情；随机动作只改 SVG 的 data 属性与 CSS 变量，不走 React 重渲染。
+      //   scanning 运行中：眨眼 → 左右巡视 → 偶尔换表情（focused / confused，至少隔两轮基础动作）
+      //   waiting  等待中：三点波浪
+      // 完成 / 结束态带徽标，原版里 motionPaused 静止，这里同样只保留基础表情。
+      // ------------------------------------------------------------------
+
+      const FACE_BASE = { waiting: 'dots', scanning: 'pill' };
+      const FACE_SPECIAL = { waiting: [], scanning: ['focused', 'confused'] };
+
+      /** 一张脸同一时刻只有一个待执行计时器（原版注释：DOM 动作不触发整个工作流的 React 重渲染）。 */
+      function startFaceMotion(face, state) {
+        const media = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : undefined;
+        let timer;
+        let visible = true;
+        let rounds = 0;
+        let lookingLeft = false;
+        let previous;
+        const random = (min, max) => min + Math.random() * (max - min);
+        const later = (delay, action) => {
+          timer = setTimeout(action, delay);
+        };
+        const motion = (value) => {
+          face.dataset.motion = value;
+        };
+        const base = () => {
+          face.dataset.expression = FACE_BASE[state];
+          motion('idle');
+          face.style.setProperty('--dsc-face-x', '0px');
+          face.style.setProperty('--dsc-face-y', '0px');
+        };
+        const pause = () => {
+          motion('idle');
+          later(state === 'waiting' ? random(1500, 3000) : random(1000, 2000), cycle);
+        };
+        // 闭眼时换轮廓，避免从圆眼直接跳到斜切眼；返回基础表情也使用同样的过渡。
+        const morph = (expression, next) => {
+          motion('morph');
+          later(80, () => {
+            face.dataset.expression = expression;
+            later(100, () => {
+              motion('idle');
+              next();
+            });
+          });
+        };
+        const maybeExpression = () => {
+          rounds += 1;
+          if (rounds < 2 || Math.random() >= 0.45) {
+            pause();
+            return;
+          }
+          const choices = FACE_SPECIAL[state].filter((item) => item !== previous);
+          // 只有一种偶发表情的结果态也要经过两轮基础动作，不能连续换脸。
+          const pool = choices.length ? choices : FACE_SPECIAL[state];
+          const expression = pool[Math.floor(Math.random() * pool.length)];
+          previous = expression;
+          rounds = 0;
+          const hold = expression === 'confused' ? random(2200, 3800) : random(800, 1800);
+          morph(expression, () => later(hold, () => morph(FACE_BASE[state], pause)));
+        };
+        const glance = () => {
+          motion('glance');
+          // 平移要换到脸的另一侧；旧的 ±0.65 微移只像眼睛抖动，看不出左右驻留。
+          lookingLeft = !lookingLeft;
+          face.style.setProperty('--dsc-face-x', lookingLeft ? '-4px' : '0px');
+          later(360, maybeExpression);
+        };
+        function cycle() {
+          if (state === 'waiting') {
+            motion('dots-wave');
+            later(900, pause);
+            return;
+          }
+          const blinks = Math.random() < 0.5 ? 2 : 3;
+          const duration = random(200, 260);
+          face.style.setProperty('--dsc-face-blinks', String(blinks));
+          face.style.setProperty('--dsc-face-blink-time', duration + 'ms');
+          motion('blink');
+          later(duration * blinks, glance);
+        }
+        const restart = () => {
+          clearTimeout(timer);
+          timer = undefined;
+          rounds = 0;
+          lookingLeft = false;
+          base();
+          if (!document.hidden && !media?.matches && visible) later(random(1200, 2800), cycle);
+        };
+        const observer = typeof IntersectionObserver === 'undefined'
+          ? undefined
+          : new IntersectionObserver((entries) => {
+              const next = entries[0]?.isIntersecting ?? true;
+              if (next !== visible) {
+                visible = next;
+                restart();
+              }
+            });
+        observer?.observe(face);
+        document.addEventListener('visibilitychange', restart);
+        media?.addEventListener?.('change', restart);
+        restart();
+        return () => {
+          clearTimeout(timer);
+          observer?.disconnect();
+          document.removeEventListener('visibilitychange', restart);
+          media?.removeEventListener?.('change', restart);
+          base();
+        };
+      }
+
+      /** 七套眼睛里当前表情那一套由 CSS 显示（.dsc-face [data-eye-expression]{display:none}）。 */
+      const FACE_EYES = {
+        dots: [5, 10, 15].map((cx) => h('circle', { key: cx, cx, cy: 10, r: 1.5 })),
+        pill: [7, 13].map((x) => h('rect', { key: x, x, y: 6, width: 4, height: 6, rx: 2 })),
+        happy: [7, 13].map((x) => h('path', { key: x, transform: `translate(${x} 0)`, d: 'M0 11 V8 A2 2 0 0 1 4 8 V11 Z' })),
+        focused: [7, 13].map((x, index) => h('path', {
+          key: x,
+          transform: `translate(${x} 0)`,
+          d: index === 0 ? 'M0 6 L4 8 V10 A2 2 0 0 1 0 10 Z' : 'M0 8 L4 6 V10 A2 2 0 0 1 0 10 Z',
+        })),
+        confused: [7, 13].map((x, index) => {
+          const short = index === 1;
+          return h('rect', { key: x, x, y: short ? 8 : 6, width: 4, height: short ? 4 : 6, rx: 2 });
+        }),
+      };
+
       /**
        * 子智能体头像：圆角方块加两只眼，状态决定表情与徽标。
-       * `state`: running（竖长眼、眨眼）| done（对勾徽标）| ended（方块徽标）| idle（三点）。
-       * `mono` 画中性灰的「集合」图标。
+       * `state`: running（竖长眼，scanning 动作）| done（happy 眼 + 对勾徽标）| ended（方块徽标）| idle（三点，等待波浪）。
+       * `mono` 画中性灰的「集合」图标（静止）。
        */
       function Face({ name, state = 'idle', size = 16, mono }) {
+        const ref = useRef(null);
         const hash = nameHash(name);
-        const dots = mono || state === 'idle';
         const body = mono ? 'var(--dsw-alias-label-tertiary)' : FACE_COLORS[hash % FACE_COLORS.length];
         const ink = mono ? 'var(--dsw-specific-menu)' : 'var(--dsc-face-eye)';
-        const eyes = dots
-          ? [5, 10, 15].map((cx) => h('circle', { key: cx, cx, cy: 10, r: 1.6 }))
-          : [7, 13].map((x) => h('rect', { key: x, x, y: 6, width: 4, height: 6, rx: 2 }));
+        const waiting = mono || state === 'idle';
+        const expression = waiting ? 'dots' : state === 'done' ? 'happy' : 'pill';
+        const motionState = !mono && state === 'running' ? 'scanning' : !mono && state === 'idle' ? 'waiting' : null;
+        useEffect(() => {
+          const face = ref.current;
+          if (!face) return undefined;
+          if (!motionState) {
+            // 旧动画的 cleanup 会写回旧表情（它在 React 提交之后才跑）：静止态必须在
+            // 清理之后恢复当前结果，否则跑完的脸会带着运行中的 pill 眼配一个对勾。
+            face.dataset.expression = expression;
+            face.dataset.motion = 'idle';
+            face.style.removeProperty('--dsc-face-x');
+            face.style.removeProperty('--dsc-face-y');
+            return undefined;
+          }
+          return startFaceMotion(face, motionState);
+        }, [motionState, expression]);
         return svg(
           {
+            ref,
             viewBox: '0 0 20 20',
             className: 'dsc-face',
-            'data-state': dots ? 'idle' : state,
+            'data-state': waiting ? 'idle' : state,
+            'data-expression': expression,
+            'data-motion': 'idle',
             width: size,
             height: size,
             style: { color: body },
           },
           [
+            // 描边复用本体路径：先画线再填充，保留 1px 外沿（堆叠时头像之间不糊在一起）。
             h('rect', {
               key: 'body',
-              fill: mono ? body : FACE_COLORS[hash % FACE_COLORS.length],
+              className: 'dsc-face-body',
+              fill: body,
               x: 0,
               y: 0,
               width: 20,
@@ -927,8 +1314,11 @@
               strokeWidth: 2,
               paintOrder: 'stroke fill',
             }),
-            // 眨眼动画挂在眼睛组上；按名字错开相位，几枚头像不会同时眨。
-            h('g', { key: 'eyes', className: 'dsc-face-eyes', fill: ink, style: dots ? undefined : { animationDelay: ((hash % 34) / -10).toFixed(1) + 's' } }, eyes),
+            h('g', { key: 'eyes', className: 'dsc-face-eyes', fill: ink }, h('g', { key: 'bounce', className: 'dsc-face-bounce' }, [
+              h('g', { key: 'lids', className: 'dsc-face-lids' }, Object.keys(FACE_EYES).map((item) => h('g', { key: item, 'data-eye-expression': item }, FACE_EYES[item]))),
+              // 闭眼单独画横胶囊，避免纵向缩放把端部圆角压成细线。
+              h('g', { key: 'closed', className: 'dsc-face-closed' }, [7, 13].map((x) => h('rect', { key: x, x, y: 8, width: 4, height: 2, rx: 1 }))),
+            ])),
             state === 'done' || state === 'ended'
               ? h('g', { key: 'badge', fill: 'none' }, [
                   // 徽标整体画在 viewBox 之内（圆心 5,15 半径 5）——overflow:visible 的脸
@@ -1023,10 +1413,11 @@
         );
       }
 
-      function Capsule({ anchorRef, open, onToggle, label, title, icon, text, count, anchorName }) {
+      function Capsule({ anchorRef, open, onToggle, label, title, icon, text, count, anchorName, ...rest }) {
         return h(
           'button',
           {
+            ...rest,
             ref: anchorRef,
             type: 'button',
             className: 'dsc-capsule',
@@ -2201,6 +2592,21 @@
         );
       }
 
+      /** 命令行（命令目录与活动名册共用）：状态灯 + 名称 + 参数摘要。 */
+      function CommandRow({ run, t }) {
+        return h(
+          'li',
+          { className: 'dsc-item', 'data-state': run.running ? 'running' : 'done' },
+          h('span', { className: 'dsc-glyph' }, h('span', { className: 'dsc-lamp dsc-lamp--' + (run.running ? 'ongoing' : 'done'), 'aria-hidden': true })),
+          h(
+            'span',
+            { className: 'dsc-main' },
+            h('span', { className: 'dsc-title', title: run.name }, run.name),
+            run.detail !== '' ? h('span', { className: 'dsc-sub', title: run.detail }, run.detail) : null,
+          ),
+        );
+      }
+
       /** 命令目录：会话里的根工具调用（运行命令），只显示最近 7 条，不做滚动。 */
       function CommandDirectory({ runs, onBack, t }) {
         const shown = runs.slice(-7);
@@ -2218,34 +2624,23 @@
           hidden > 0 ? h('div', { className: 'dsc-empty' }, t('directory.more', { count: hidden })) : null,
           shown.length === 0
             ? h('div', { className: 'dsc-empty' }, t('directory.empty'))
-            : h(
-                'ul',
-                { className: 'dsc-list' },
-                shown.map((run) =>
-                  h(
-                    'li',
-                    { key: run.id, className: 'dsc-item', 'data-state': run.running ? 'running' : 'done' },
-                    h('span', { className: 'dsc-glyph' }, h('span', { className: 'dsc-lamp dsc-lamp--' + (run.running ? 'ongoing' : 'done'), 'aria-hidden': true })),
-                    h(
-                      'span',
-                      { className: 'dsc-main' },
-                      h('span', { className: 'dsc-title', title: run.name }, run.name),
-                      run.detail !== '' ? h('span', { className: 'dsc-sub', title: run.detail }, run.detail) : null,
-                    ),
-                  ),
-                ),
-              ),
+            : h('ul', { className: 'dsc-list' }, shown.map((run) => h(CommandRow, { key: run.id, run, t }))),
         );
       }
 
-      function ActivityCapsule({ sessionId, children, liveJobs, settledJobs, workflowRuns, toolRuns, projections, summaries, statuses, jobs, open, onToggle, onClose, actions, t }) {
+      /**
+       * 智能体活动胶囊。`activity` 是 deriveActivity 的结果：
+       * live = 运行中的名册（可停止）+ 本轮已结束的 + 运行中的命令；
+       * summary = 本轮总结（用量小结 + 已结束的子智能体 / 后台任务）。
+       * 两者共用同一套下钻目录（子智能体 / 工作流 / 命令）。
+       */
+      function ActivityCapsule({ sessionId, activity, children, liveJobs, commands, workflowRuns, toolRuns, projections, summaries, statuses, jobs, open, onToggle, onClose, actions, t }) {
         const anchorRef = useRef(null);
         const [view, setView] = useState('root');
         const [expanded, setExpanded] = useState(() => new Set());
-        const running = children.filter((agent) => agent.running);
-        const activeRuns = workflowRuns.filter((run) => run.status === 'running');
-        const hasRunning = running.length > 0 || liveJobs.length > 0 || activeRuns.length > 0;
-        const now = useTicker(open && hasRunning);
+        const { mode, endedAgents, endedJobs, endedRuns } = activity;
+        const live = mode === 'live';
+        const now = useTicker(open && live);
         useEffect(() => {
           if (!open) {
             setView('root');
@@ -2253,18 +2648,11 @@
           }
         }, [open]);
 
-        // 常驻名册：跑完的子智能体与后台任务不再消失，只是变成「已完成」态；
-        // 最近结束的排前面（按创建时间新→旧）。
-        const ended = children
-          .filter((agent) => !agent.running)
-          .sort((left, right) => right.createdAt - left.createdAt);
-        // 头像条只给活跃中的子智能体：跑完的不占格子（用户要求：活跃几个亮几个）。
-        const avatars = pickAvatars(running.length > 0 ? running : children);
-        // 计数：运行中 = 在跑的智能体 / 后台任务 / 工作流；空闲时 = 各类总量之和
-        // （名册常驻后这就是本会话各自用了多少个）。
-        const runningCount = running.length + liveJobs.length + activeRuns.length;
-        const label = hasRunning ? t('activity.running') : t('activity.completed');
-        const count = runningCount > 0 ? runningCount : children.length + settledJobs.length + workflowRuns.length;
+        // 本轮已结束的：最近结束的排前面（按创建时间新→旧）。
+        const ended = endedAgents.slice().sort((left, right) => right.createdAt - left.createdAt);
+        // 头像条：live 给在跑的子智能体（活跃几个亮几个），summary 给本轮跑完的。
+        const running = live ? activity.avatars : EMPTY;
+        const title = mode === 'summary' ? t('activity.summaryTitle') : t('activity.title');
         const canNavigate = typeof actions.openSession === 'function';
         // 点行打开子会话后顺手关掉浮层：宿主复用同一 composer 实例切会话时，
         // 浮层若留着会瞬间变成新会话的名册，视觉上闪变一次。
@@ -2311,26 +2699,31 @@
           body = h(CommandDirectory, { runs: toolRuns, onBack: () => switchView('root'), t });
         } else {
           const sections = [];
-          // 任务完成后的用量小结（「各自用了多少个」）。
-          if (!hasRunning && (children.length > 0 || settledJobs.length > 0 || workflowRuns.length > 0)) {
-            sections.push(h('div', { key: 'summary', className: 'dsc-summary' }, t('summary.counts', { agents: children.length, jobs: settledJobs.length + liveJobs.length, flows: workflowRuns.length })));
+          const liveJobsView = liveJobs.length > 0 && jobs
+            ? h('ul', { key: 'jobs', className: 'dsc-list' }, liveJobs.map((job) => h(JobRow, { key: String(job.id), job, sessionId, service: jobs, now, t })))
+            : null;
+          const commandsView = live && commands.length > 0
+            ? h('ul', { key: 'commands', className: 'dsc-list' }, commands.map((run) => h(CommandRow, { key: run.id, run, t })))
+            : null;
+          // 总结态顶部的用量小结（「各自用了多少个」），只算本轮。
+          if (!live) {
+            sections.push(h('div', { key: 'summary', className: 'dsc-summary' }, t('summary.counts', { agents: endedAgents.length, jobs: endedJobs.length, flows: endedRuns.length })));
           }
           if (running.length > 0) {
             sections.push(h('ul', { key: 'running', className: 'dsc-list' }, running.map((agent) => h(AgentRow, { key: agent.id, agent, now, onStop: stopChild, onOpen: canNavigate ? openChild : undefined, t }))));
           }
-          if (liveJobs.length > 0 && jobs) {
-            sections.push(h('ul', { key: 'jobs', className: 'dsc-list' }, liveJobs.map((job) => h(JobRow, { key: String(job.id), job, sessionId, service: jobs, now, t }))));
-          }
-          // 已结束：最新的在前；后台任务同理常驻（顺排展示）。
-          // 名册封顶 7 行：活着的全展示，剩下的名额给最近结束的，超出部分不渲染也不滚动。
-          let budget = Math.max(0, 7 - running.length - liveJobs.length);
+          if (liveJobsView) sections.push(liveJobsView);
+          if (commandsView) sections.push(commandsView);
+          // 已结束：最新的在前；后台任务顺排展示。
+          // 名额封顶 7 行：活着的全展示，剩下的名额给本轮已结束的，超出部分不渲染也不滚动。
+          let budget = Math.max(0, 7 - running.length - liveJobs.length - commands.length);
           const endedShown = ended.slice(0, budget);
           budget -= endedShown.length;
           if (endedShown.length > 0) {
             sections.push(h('ul', { key: 'ended', className: 'dsc-list' }, endedShown.map((agent) => h(AgentRow, { key: agent.id, agent, now, onOpen: canNavigate ? openChild : undefined, t }))));
           }
-          const settledJobsView = settledJobs.length > 0 && jobs && budget > 0
-            ? h('ul', { key: 'settled', className: 'dsc-list' }, settledJobs.slice().reverse().slice(0, budget).map((job) => h(JobRow, { key: String(job.id), job, sessionId, service: jobs, now, t })))
+          const settledJobsView = endedJobs.length > 0 && jobs && budget > 0
+            ? h('ul', { key: 'settled', className: 'dsc-list' }, endedJobs.slice().reverse().slice(0, budget).map((job) => h(JobRow, { key: String(job.id), job, sessionId, service: jobs, now, t })))
             : null;
           if (settledJobsView) sections.push(settledJobsView);
           if (sections.length > 0) body = h('div', { key: 'root' }, sections);
@@ -2352,21 +2745,26 @@
           }
         }
 
+        const label = t(activity.label);
+        const capsuleLabel = t('activity.title') + '：' + label + ' ' + activity.count;
+        // 外层不包盒子：出场 / 退场的动画盒由 Presence 提供（见 StatusRow）。
         return h(
-          'div',
-          { className: 'dsc-capsule-wrap' },
+          React.Fragment,
+          null,
           h(Capsule, {
+            key: 'capsule',
             anchorRef,
             open,
             onToggle,
-            label: t('activity.title') + '：' + label + ' ' + count,
-            title: t('activity.title'),
-            icon: avatars.length > 0 ? h(AvatarStack, { agents: avatars }) : ICON.pulse(),
+            label: capsuleLabel,
+            title,
+            icon: activity.avatars.length > 0 ? h(AvatarStack, { agents: activity.avatars }) : ICON.pulse(),
             text: label,
-            count,
+            count: activity.count,
             anchorName: '--dsc-anchor-activity',
+            'data-mode': mode,
           }),
-          h(Popover, { open, anchorRef, onClose, label: t('activity.title'), anchorName: '--dsc-anchor-activity' }, body, directories),
+          h(Popover, { key: 'popover', open, anchorRef, onClose, label: title, anchorName: '--dsc-anchor-activity' }, body, directories),
         );
       }
 
@@ -2428,9 +2826,12 @@
           : localElapsed !== null && localElapsed > 0
             ? formatDuration(localElapsed, t)
             : null;
+        // 到场动画（ZCode .wf-arrive）：派发子智能体的那一刻卡片从下方 4px 浮现。
+        // 只在「运行中挂载」时播——刷新页面加载历史时这些卡是完成态，不该整屏齐动。
+        const [arrive] = useState(() => phase === 'start');
         return h(
           'div',
-          { className: 'dsc-toolcard', 'data-state': faceState },
+          { className: cls('dsc-toolcard', arrive && 'dsc-arrive'), 'data-state': faceState },
           h(
             'button',
             { type: 'button', className: 'dsc-toolcard-head', 'aria-expanded': open, onClick: () => setOpen((current) => !current) },
@@ -2470,43 +2871,67 @@
         const toolRuns = useConversation(selectToolRuns);
         const jobRows = useJobRows(jobs, sessionId);
         const children = useMemo(() => buildChildren(projections?.[sessionId], summaries, statuses), [projections, summaries, statuses, sessionId]);
-        const liveJobs = useMemo(() => jobRows.filter(isLiveJob), [jobRows]);
+        // 任务名册里混着两类不算「活动」的行：
+        // ① 前台 shell 调用——宿主把每条命令都登记成一条「工具自己等着它跑完」的任务（label 就是命令），
+        //    跑完即结。它们对应的根工具调用此刻在对话里还开着，按命令全文对上即是。
+        //    不剔除的话每跑一条命令胶囊就弹上来又沉下去（ZCode 只有后台 bash 才算活动）；
+        // ② 工作流运行自己登记的 workflow 任务——已由 workflow-run 节点表示，再算一次就重复。
+        const liveJobs = useMemo(() => {
+          const foreground = new Set();
+          for (const run of toolRuns) if (run.running && run.command) foreground.add(run.command);
+          return Array.isArray(jobRows)
+            ? jobRows.filter((job) => isLiveJob(job) && job.kind !== 'workflow' && !foreground.has(normalizeText(job.label)))
+            : EMPTY;
+        }, [jobRows, toolRuns]);
         const settledJobs = useMemo(() => (Array.isArray(jobRows) ? jobRows.filter((job) => !isLiveJob(job)) : EMPTY), [jobRows]);
         const todos = Array.isArray(todoValue) ? todoValue : EMPTY;
         const [openId, setOpenId] = useState(null);
         const toggle = useCallback((id) => setOpenId((current) => (current === id ? null : id)), []);
         const close = useCallback(() => setOpenId(null), []);
         const showTodo = todos.length > 0 || openId === 'todo';
-        // 常驻：跑完的子智能体 / 后台任务也让胶囊留着（列表里变成「已完成」态）。
-        // 运行中的命令（根工具调用）同样点亮胶囊；已完成的命令不占胶囊，只在命令目录里。
-        const runningCommands = toolRuns.filter((run) => run.running);
-        const showActivity = children.length > 0 || jobRows.length > 0 || workflowRuns.length > 0 || runningCommands.length > 0 || openId === 'activity';
-        // 打开期间不因数据瞬空强制关闭：待办被模型清空时浮层显示空态，由用户自行收起。
-        if (!showTodo && !showActivity) return null;
+        // 运行中的命令不点亮胶囊（见 deriveActivity），胶囊在时只在 live 浮层里列出。
+        const runningCommands = useMemo(() => toolRuns.filter((run) => run.running), [toolRuns]);
+        const sessionRunning = sessionIsRunning(statuses, sessionId);
+        // 三态见 deriveActivity：有活在跑 → live；本轮结束且用过智能体 / 任务 → summary；
+        // 本轮没活动 → 不画。运行中的子智能体 / 任务 / 工作流记进本轮账本。
+        const ledger = useTurnLedger(sessionId, sessionRunning, children, liveJobs, workflowRuns);
+        const activity = deriveActivity({ agents: children, liveJobs, settledJobs, workflowRuns, sessionRunning, ledger });
+        const target = activity.mode === 'none' ? null : activity.mode;
+        // 胶囊退场就没有锚点了：浮层随之收起（待办浮层不受影响，仍由用户自行收起）。
+        useEffect(() => {
+          if (openId === 'activity' && target === null) setOpenId(null);
+        }, [openId, target]);
+        // 行本身常驻（哪怕此刻是空的）：活动胶囊的退场动画要在这几帧里画完才卸载，
+        // 提前 return null 会把动画连根拔掉。空行由 CSS（.dsc-row:empty）收成零高度。
         return h(
           'div',
           { className: 'dsc-row', 'data-dsc-row': '' },
           showTodo ? h(TodoCapsule, { key: 'todo', todos, open: openId === 'todo', onToggle: () => toggle('todo'), onClose: close, t }) : null,
-          showActivity
-            ? h(ActivityCapsule, {
-                key: 'activity',
-                sessionId,
-                children,
-                liveJobs,
-                settledJobs,
-                workflowRuns,
-                toolRuns,
-                projections,
-                summaries,
-                statuses,
-                jobs,
-                open: openId === 'activity',
-                onToggle: () => toggle('activity'),
-                onClose: close,
-                actions,
-                t,
-              })
-            : null,
+          // 出场从输入框下方弹上来，退场沉回输入框之下；live ↔ summary 切换时旧胶囊退完新胶囊才进场。
+          h(Presence, {
+            key: 'activity',
+            target,
+            exitMs: DOCK_EXIT_MS,
+            component: ActivityCapsule,
+            build: () => ({
+              sessionId,
+              activity,
+              children,
+              liveJobs,
+              commands: runningCommands,
+              workflowRuns,
+              toolRuns,
+              projections,
+              summaries,
+              statuses,
+              jobs,
+              open: openId === 'activity',
+              onToggle: () => toggle('activity'),
+              onClose: close,
+              actions,
+              t,
+            }),
+          }),
         );
       }
 
@@ -2580,6 +3005,85 @@
           if (!this.state.error) return this.props.children;
           return h(FallbackDock, { ...this.props.fallbackProps, error: this.state.error });
         }
+      }
+
+      // ------------------------------------------------------------------
+      // 权限模式触发器配色（ZCode chat-input-toolbar/display.tsx）
+      // 与模型座位同一机制：在 conversation.input.permission 的同一选举格里以更优优先级
+      // 胜出，里面原样渲染被遮蔽的宿主条目，只是外面套一层 data-dsc-perm 供 CSS 上色。
+      // 任何一步出错都直接抛出——槽错误边界会让本条目弃用，宿主条目原样复位，控件不会丢。
+      // ------------------------------------------------------------------
+
+      const PERMISSION_SLOT = 'conversation.input.permission';
+      /** 宿主权限条目的 locale 命名空间：透传给宿主组件的 `t` 必须绑它，所以本条目也声明它。 */
+      const PERMISSION_LOCALE = 'permission.access';
+      /** DSH 预设值 → 色调档（色值与取色依据见 CSS 的 .dsc-perm 规则）。 */
+      const PERMISSION_TONE = { 'danger-full-access': 'full', 'workspace-write': 'write', 'read-only': 'read', 'auto': 'auto' };
+
+      /** 同一槽里被本条目遮蔽的宿主条目：除自己之外优先级最高者。 */
+      function shadowedPermissionEntry(ctx, self) {
+        let entries;
+        try {
+          entries = ctx.slots.entries(PERMISSION_SLOT);
+        } catch (error) {
+          return null;
+        }
+        if (!Array.isArray(entries)) return null;
+        let best = null;
+        for (const entry of entries) {
+          if (!entry || entry.component === self || typeof entry.component !== 'function') continue;
+          if (!best || (entry.options?.priority ?? 0) < (best.options?.priority ?? 0)) best = entry;
+        }
+        return best;
+      }
+
+      /** 宿主条目 inject 结果按条目缓存：里面的 `select` 闭包不该每次渲染都换新。 */
+      const permissionFaceCache = { entry: null, sessionId: null, rest: null, catalog: undefined };
+      const permissionHookCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+      function permissionFace(entry, sessionId) {
+        if (permissionFaceCache.entry !== entry || permissionFaceCache.sessionId !== sessionId) {
+          // 与槽运行时同一调用约定：inject(sessionId) → { hooks, ...其余 }。
+          // StoredEntry 的 inject 在顶层；极旧宿主只在 options 里带，两种形状都认。
+          const inject = typeof entry.inject === 'function' ? entry.inject : entry.options?.inject;
+          const face = typeof inject === 'function' ? inject(sessionId) ?? {} : {};
+          const { hooks, ...rest } = face;
+          permissionFaceCache.entry = entry;
+          permissionFaceCache.sessionId = sessionId;
+          permissionFaceCache.rest = rest;
+          permissionFaceCache.catalog = hooks?.permissionCatalog;
+        }
+        return permissionFaceCache;
+      }
+
+      /**
+       * 槽运行时会把 inject 结果里的 `hooks.xxx` 绑成 `useXxx` 可观察 hook；包一层时
+       * 运行时只认本条目的 inject，宿主的 hook 得在这里自己绑（同一语义的 useSyncExternalStore）。
+       */
+      function observableHookOf(store) {
+        let hook = permissionHookCache?.get(store);
+        if (!hook) {
+          const subscribe = (listener) => store.subscribe(listener);
+          hook = (selector) =>
+            React.useSyncExternalStore(subscribe, () => (typeof selector === 'function' ? selector(store.getSnapshot()) : store.getSnapshot()));
+          permissionHookCache?.set(store, hook);
+        }
+        return hook;
+      }
+
+      function renderPermissionSeat(props, ctx, self) {
+        const entry = shadowedPermissionEntry(ctx, self);
+        // 宿主没有权限条目（权限预设插件被禁用）：与宿主一致，什么都不画。
+        if (!entry) return null;
+        const selection = typeof props.useProjection === 'function' ? props.useProjection('permissions') : undefined;
+        const mode = selection?.currentValue;
+        const face = permissionFace(entry, props.sessionId);
+        const extra = face.catalog ? { usePermissionCatalog: observableHookOf(face.catalog) } : {};
+        return h(
+          'div',
+          { className: 'dsc-perm', 'data-dsc-perm': PERMISSION_TONE[mode] ?? 'default' },
+          h(entry.component, { ...props, ...face.rest, ...extra }),
+        );
       }
 
       // ------------------------------------------------------------------
@@ -2702,6 +3206,17 @@
           // 事件带上发送者的头像脸（九色板取色）与身份（senderSessionId ↔ 会话标题）。
           ctx.slots.inject('conversation.chat.node', () => {
             ctx.slots.register({ name: 'conversation.chat.node', key: 'turn-trigger', priority: -1, locale: NS }, (props) => h(TriggerNode, props));
+          });
+          // 权限模式触发器配色：同格更优优先级胜出，原样渲染被遮蔽的宿主条目，外面套一层上色属性。
+          ctx.slots.inject(PERMISSION_SLOT, () => {
+            const PermissionSeat = (props) => renderPermissionSeat(props, ctx, PermissionSeat);
+            try {
+              // 不写 id：与宿主条目落进同一个选举格（同模型座位）。
+              return ctx.slots.register({ name: PERMISSION_SLOT, priority: -2, order: 0, locale: PERMISSION_LOCALE }, PermissionSeat);
+            } catch (error) {
+              console.error('[' + PLUGIN_ID + '] permission seat registration failed', error);
+              return undefined;
+            }
           });
           // 回合收尾扩展位实验（v0.2.5/0.2.6）已撤：每个完成回合的收尾行都会出现一枚
           // 悬空的刷新图标，观感突兀；刷新按钮回到 dock 行最左（见 StatusRow）。
