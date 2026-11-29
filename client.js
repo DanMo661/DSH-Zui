@@ -353,6 +353,13 @@
     '.dsc-modelpop-note{padding:6px 8px;color:var(--dsw-alias-label-tertiary);font-size:12px}',
     '.dsc-modelpop-error{flex:none;margin-top:4px;padding:5px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}',
     '.dsc-modelseat-effort{color:var(--dsw-alias-label-tertiary);font-size:12px}',
+    // 裸文本模型触发器：无边框无底色无图标，只有「模型名 档位 ⌄」，悬停微底色。
+    '.dsc-modeltrigger{box-sizing:border-box;display:flex;align-items:center;gap:6px;max-width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
+    '.dsc-modeltrigger[disabled]{opacity:.55;cursor:default}',
+    '@media(hover:hover){.dsc-modeltrigger:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}}',
+    '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dsc-modeltrigger .dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.dsc-modeltrigger .dsc-glyph{flex:none;display:inline-flex;align-items:center}',
     '.dsc-mrow:focus-visible,.dsc-effort-pill:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     // ---- 回合触发标记：keyed 接管 turn-trigger，事件带发送者头像脸与身份 ----
     '.dsc-trigger{display:flex;align-items:flex-start;gap:6px;margin:2px 0;padding:1px 8px 1px 0}',
@@ -1445,7 +1452,7 @@
             {
               ref: anchorRef,
               type: 'button',
-              className: 'dsc-capsule',
+              className: 'dsc-modeltrigger',
               'aria-haspopup': 'dialog',
               'aria-expanded': open,
               'aria-label': aria,
@@ -1459,15 +1466,14 @@
                   retry();
                 }
               },
-              style: { '--dsc-anchor': '--dsc-anchor-model', borderColor: 'var(--dsw-alias-brand-primary)' },
+              style: { '--dsc-anchor': '--dsc-anchor-model' },
             },
-            h('span', { key: 'icon', className: 'dsc-capsule-icon' }, ICON.chip()),
-            h('span', { key: 'label', className: 'dsc-capsule-label dsc-mrow-name' },
+            h('span', { key: 'label', className: 'dsc-mrow-name' },
               currentModel && current ? renderName(activeGroup && activeGroup.id === current.provider ? activeGroup : { id: current.provider, name: current.provider, models: [] }, currentModel, 'trigger', true) : modelLabel),
             effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, effortName) : null,
             busy
-              ? h('span', { key: 'busy', className: 'dsc-glyph dsc-glyph--spin dsc-capsule-icon' }, todoGlyph('in_progress'))
-              : h('span', { key: 'chevron', className: 'dsc-capsule-icon' }, ICON.chevronDown()),
+              ? h('span', { key: 'busy', className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
+              : h('span', { key: 'chevron', className: 'dsc-glyph' }, ICON.chevronDown()),
           ),
           h(
             Popover,
@@ -1846,7 +1852,7 @@
             {
               ref: anchorRef,
               type: 'button',
-              className: 'dsc-capsule',
+              className: 'dsc-modeltrigger',
               'aria-haspopup': 'dialog',
               'aria-expanded': open,
               'aria-label': aria,
@@ -1862,13 +1868,12 @@
               },
               style: { '--dsc-anchor': '--dsc-anchor-model-dock' },
             },
-            h('span', { key: 'icon', className: 'dsc-capsule-icon' }, ICON.chip()),
-            h('span', { key: 'label', className: 'dsc-capsule-label dsc-mrow-name' },
+            h('span', { key: 'label', className: 'dsc-mrow-name' },
               vm.currentModel ? h('span', null, badgeFor(vm.currentModel), h('span', null, vm.currentModel.name)) : modelLabel),
             vm.effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, vm.effortName) : null,
             busy
-              ? h('span', { key: 'busy', className: 'dsc-glyph dsc-glyph--spin dsc-capsule-icon' }, todoGlyph('in_progress'))
-              : h('span', { key: 'chevron', className: 'dsc-capsule-icon' }, ICON.chevronDown()),
+              ? h('span', { key: 'busy', className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
+              : h('span', { key: 'chevron', className: 'dsc-glyph' }, ICON.chevronDown()),
           ),
           h(
             Popover,
