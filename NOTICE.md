@@ -10,7 +10,8 @@
   - `packages/ui/src/chat-input-toolbar/display.tsx`（权限模式触发器的配色规则）
   - `packages/ui/src/components/workflow-timeline/WorkflowAgentFace.tsx`（瓦片脸）
   - `packages/ui/src/components/workflow-timeline/workflow-face-motion.ts`（瓦片脸动作）
-  - `packages/ui/src/v4/ConversationStatusPanel.tsx`（状态胶囊的信息架构与三态模型）
+  - `packages/ui/src/v4/ConversationStatusPanel.tsx`（状态胶囊的信息架构与「明细 / 历史」模型）
+  - `docs/ui/chat-summary-panel.md`（状态胶囊各阶段的展示契约）
   - `packages/ui/src/v4/ConversationBottomDockTransition.tsx`（底部 dock 的出场 / 退场）
   - `packages/ui/src/styles.css`（`.wf-face*` 关键帧、`.wf-arrive`、主题色 token）
   - `docs/ui/model-switch-toast.md`（模型切换 Toast 的展示契约与文案）
@@ -30,14 +31,18 @@
 `docs/ui/model-switch-toast.md`；3 秒自动消失与出场动效为本插件自实现。
 
 **瓦片脸**（`Face` 组件 + `startFaceMotion` + `.dsc-face-*` 样式）移植自 `WorkflowAgentFace` 与
-`workflow-face-motion.ts`：圆角方块 + 两只眼、五套眼睛轮廓（dots / pill / happy / focused / confused）、
-完成 / 停止 / 失败徽标的路径，以及眨眼 → 左右巡视 → 偶尔换表情的动作状态机（时序与概率照抄）。
-DSH 只能提供 running / done / ended / idle 四种事实，对应原版的 scanning / content / idle / waiting；
-原版的 sleepy / sad 两套眼睛与对应表情没有可映射的状态，未移植。
+`workflow-face-motion.ts`：圆角方块 + 两只眼、六套眼睛轮廓（dots / pill / happy / focused / sad / confused）、
+完成 / 停止 / 失败徽标的路径（失败徽标的感叹号按本头像的徽标圆心与半径换算），以及眨眼 → 左右巡视 →
+偶尔换表情的动作状态机（时序与概率照抄）。DSH 提供 running / done / ended / idle 四种子会话事实，对应
+原版的 scanning / content / idle / waiting；派发本身就失败的调用（回执 isError、没有子会话）记为 failed，
+用 sad 眼 + 失败徽标。原版的 sleepy 眼没有可映射的状态，未移植。
 
-**活动胶囊**（`ActivityCapsule` + `deriveActivity`）的「运行中 → 已完成总结」模型、
-`activityResult` 标签口径（有失败即失败、无成功且有停止即已停止）与用量小结参考
-`ConversationStatusPanel`；本插件额外以 DSH 的回合边界约束总结的出现时机。
+**活动胶囊**（`ActivityCapsule` + `deriveActivity` + `scopeActivity`）的「明细 / 历史」模型、
+`activityResult` 标签口径（活跃中 > 失败 > 已完成；有失败即失败、无成功且有停止即已停止）、
+成功数跨轮累计而下一条真实用户消息只收起明细、只剩历史目录时显示「已完成 0」、活动一停就出总结，
+均照 `ConversationStatusPanel` 与 `docs/ui/chat-summary-panel.md`（2026-11-13 起的常驻规则）。
+数据侧用 DSH 的回合时间线（真实用户消息所在的回合为边界）代替 ZCode 的 `activitySummaryDismissed` /
+`completedActivityCount` 投影；「更早的成功数」那一行浮层文案为本插件自加。
 
 **出场 / 退场**（`Presence` + `.dsc-presence-*` 样式）的位移、缩放、时长与曲线来自
 `ConversationBottomDockTransition`；编排方式由 AnimatePresence 改为本插件内的最小等价实现。

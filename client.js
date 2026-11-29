@@ -4,14 +4,17 @@
  * 把输入框上方那块 Todo dock 换成一行 ZCode 风格的「状态胶囊」：
  *
  *   [☑ 处理中 2/5]   [😀😀 ··· 活跃中 2]      ← 有子智能体在跑
- *                    [✓✓ ··· 已完成 2]        ← 本轮会话结束后弹上来的总结
+ *                    [✓✓ ··· 已完成 2]        ← 活动全部结束后的总结，常驻
  *
  * - 待办胶囊：标签（处理中 / 待处理 / 已完成）+ 完成数，点开是完整待办列表。
- * - 活动胶囊（三态，见 deriveActivity）：
+ * - 活动胶囊（三态，见 deriveActivity；ZCode ConversationStatusPanel 的「明细 / 历史」模型）：
  *     live    有子智能体 / 后台任务 / 工作流在跑：运行中的头像 + 活跃中 N，点开是运行名册；
- *     summary 本轮会话结束后：本轮用量小结 + 已结束的子智能体 / 任务 + 目录入口；
- *     none    本轮没活动：不画。下一次发送时总结清掉。
- *   出场从输入框下方弹上来、退场沉回输入框之下（ZCode ConversationBottomDockTransition）。
+ *     summary 活动全部停下：本轮已结束的明细 + 更早的成功数 → 已完成 N（失败优先，其次已停止）。
+ *             跟待办胶囊一样常驻：下一条消息只把明细收进历史，刷新 / 切会话后照旧；
+ *     none    没有任何活动：不画。
+ *   总结全部从会话的持久数据推导（子智能体目录投影 + 回合时间线 + 任务名册），不靠页面内存。
+ *   状态切换时出场从输入框下方弹上来、退场沉回输入框之下（ZCode ConversationBottomDockTransition）；
+ *   页面加载 / 切会话时直接就位、不播入场（ZCode AnimatePresence initial={false}）。
  * - 对话流：以 priority −1 接管 `tool.call.toolview` 的 subagent / subagent_fork，
  *   在派发子代理的那一步渲染带实时头像与计时的卡片；派发瞬间卡片到场（ZCode .wf-arrive）。
  * - 权限模式配色：在 `conversation.input.permission` 的同一选举格里包一层宿主自己的触发器，
@@ -27,11 +30,12 @@
  *
  * 数据全部来自现成的标准来源，不新增任何 RPC：
  * - `useProjection("todos")`                      待办列表（tool-todo 投影）
- * - `useSessions(s => s.projectionsBySession)`    各会话的 `subagentCatalog` 投影
+ * - `useSessions(s => s.projectionsBySession)`    各会话的 `subagentCatalog` 投影（持久、无上限）
  * - `useSessions(s => s.byId)`                    子会话摘要（标题、耗时、完成状态）
- * - `useSessionStatus()`                          统一运行状态（回合边界）
+ * - `useSessionStatus()`                          各会话运行状态（头像的在跑 / 停下）
  * - `useProjection("permissions")`                当前权限模式
- * - `useConversation(s => s.views.get("chat"))`   对话节点里的 workflow-run / 工具调用记录
+ * - `useConversation(s => s.views.get("chat"))`   对话节点里的 workflow-run / 工具调用记录，
+ *                                                 以及回合时间线（timeline：每个回合的起止与状态）
  * - `ctx.jobs`（可选）                             后台任务名册
  *
  * 视觉与动效参考 ZCode（Apache-2.0，见 NOTICE.md）。
@@ -75,8 +79,10 @@
       'agent.running': '运行中',
       'agent.done': '已完成',
       'agent.ended': '已结束',
+      'agent.failed': '失败',
       'agent.idle': '空闲',
       'summary.counts': '本轮共用了：子智能体 {agents} · 后台任务 {jobs} · 工作流 {flows}',
+      'summary.earlier': '更早完成：子智能体 {agents} · 工作流 {flows}',
       'tool.title': '子智能体',
       'tool.running': '运行中',
       'tool.started': '已启动',
@@ -160,8 +166,10 @@
       'agent.running': 'Running',
       'agent.done': 'Completed',
       'agent.ended': 'Ended',
+      'agent.failed': 'Failed',
       'agent.idle': 'Idle',
       'summary.counts': 'Used this turn: {agents} subagents · {jobs} background jobs · {flows} workflows',
+      'summary.earlier': 'Completed earlier: {agents} subagents · {flows} workflows',
       'tool.title': 'Subagent',
       'tool.running': 'Running',
       'tool.started': 'Started',
@@ -268,12 +276,13 @@
     // 机身永远静止，动作只作用于眼睛：.dsc-face-eyes 负责左右巡视（360ms 过渡），
     // .dsc-face-lids 负责眨眼与换表情（纵向压扁），.dsc-face-closed 在闭眼那一瞬画横胶囊，
     // 避免圆角被压成细线。（ZCode 另有完成态的跳、失败态的浮 / 抖；DSH 没有对应的事实，未移植。）
-    // 表情由 data-expression 决定：同一组里五套眼睛只显示匹配的那一套。
+    // 表情由 data-expression 决定：同一组里六套眼睛只显示匹配的那一套
+    // （sad 给派发即失败的子智能体，对应 ZCode faceState: failed → sad）。
     '.dsc-face{--dsc-face-eye:rgba(255,255,255,.94);--dsc-face-ring:var(--dsw-specific-menu);--dsc-face-x:0px;--dsc-face-y:0px;display:block;flex:none;overflow:visible}',
     '.dsc-face-eyes{transform:translate(var(--dsc-face-x),var(--dsc-face-y));transition:transform 360ms ease-in-out}',
     '.dsc-face-lids{transform-box:fill-box;transform-origin:center}',
     '.dsc-face [data-eye-expression]{display:none}',
-    '.dsc-face[data-expression=dots] [data-eye-expression=dots],.dsc-face[data-expression=pill] [data-eye-expression=pill],.dsc-face[data-expression=happy] [data-eye-expression=happy],.dsc-face[data-expression=focused] [data-eye-expression=focused],.dsc-face[data-expression=confused] [data-eye-expression=confused]{display:inline}',
+    '.dsc-face[data-expression=dots] [data-eye-expression=dots],.dsc-face[data-expression=pill] [data-eye-expression=pill],.dsc-face[data-expression=happy] [data-eye-expression=happy],.dsc-face[data-expression=focused] [data-eye-expression=focused],.dsc-face[data-expression=sad] [data-eye-expression=sad],.dsc-face[data-expression=confused] [data-eye-expression=confused]{display:inline}',
     '.dsc-face[data-motion=blink] .dsc-face-lids{animation:dsc-face-blink var(--dsc-face-blink-time,230ms) ease-in-out var(--dsc-face-blinks,2)}',
     '.dsc-face[data-motion=morph] .dsc-face-lids{animation:dsc-face-morph 180ms ease-in-out}',
     '.dsc-face-closed{opacity:0}',
@@ -314,6 +323,7 @@
     '.dsc-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}',
     '.dsc-sub--error{color:var(--dsw-alias-state-error-primary)}',
     '.dsc-item[data-state=done]>.dsc-main>.dsc-title{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}',
+    '.dsc-item[data-state=failed]>.dsc-main>.dsc-title{color:var(--dsw-alias-state-error-primary)}',
     '.dsc-stop{flex:none;display:inline-flex;align-items:center;gap:4px;height:22px;margin-left:4px;padding:0 7px;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;cursor:pointer}',
     '@media(hover:hover){.dsc-stop:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
     '.dsc-stop:disabled{opacity:.5;cursor:default}',
@@ -347,6 +357,7 @@
     '@media (prefers-reduced-motion:reduce){.dsc-todo-spin{animation:none;opacity:.7}}',
     // ---- 浮层小结行（任务完成后各类用量）----
     '.dsc-summary{margin:0;padding:3px 8px 5px;font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+    '.dsc-summary+.dsc-summary{padding-top:0}',
     // ---- 对话流中的子智能体工具卡 ----
     '.dsc-toolcard{box-sizing:border-box;min-width:0;overflow-wrap:anywhere}',
     '.dsc-toolcard-head{box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:30px;margin:0;padding:4px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:inherit;font:inherit;font-size:13px;line-height:20px;text-align:left;cursor:pointer}',
@@ -714,135 +725,170 @@
       }
 
       // ------------------------------------------------------------------
-      // 本轮账本与活动胶囊的三态
+      // 本轮明细 / 历史，与活动胶囊的三态
       // ------------------------------------------------------------------
 
       /** ZCode ConversationBottomDockTransition 的退场时长：旧胶囊退完，新胶囊才进场。 */
       const DOCK_EXIT_MS = 180;
 
-      const agentKey = (agent) => 'agent:' + agent.id;
-      const jobKey = (job) => 'job:' + String(job.id);
-      /** 工作流按对话节点 key 记账（数组下标会随节点增删漂移，串到别的 run 上）。 */
-      const runKey = (key) => 'wf:' + String(key);
+      /** 派发子智能体的工具（对话里的 tool-call 节点）。 */
+      const isAgentTool = (name) => name === 'subagent' || name === 'subagent_fork';
+
+      // 活动归「本轮」还是「历史」（ZCode ConversationStatusPanel 的 endedActivities / activitySummaryDismissed 模型）：
+      // - 真实输入边界 = 最近一条真实用户消息所在的回合（系统续跑、子智能体唤醒开的回合不推进它）；
+      // - 边界之后的回合里派发 / 创建 / 起跑的活动是「本轮」：已结束的进明细，成功 / 失败 / 停止都计数；
+      // - 边界之前的已经收进历史：只有成功的子智能体与工作流继续计数（按身份算一次），
+      //   后台任务的成功只属于本轮，下一条消息后清零。
+      // 全部从会话的持久数据推导（子智能体目录投影 + 对话快照的回合时间线 + 任务名册），不靠页面内存：
+      // 刷新、切会话、插件热重载之后总结都还在。
+
+      /** turnAt 的哨兵：早于已加载的最早一个回合——已经滚出对话窗口的历史，算历史。 */
+      const BEFORE_HISTORY = 'before';
 
       /**
-       * 每个会话一本「本轮账本」，跨 dock 重挂（切走再切回会话）保留，页面刷新即清空。
-       * 记下本轮用到的子智能体 / 后台任务 / 工作流；下一次发送（空闲 → 运行）时清零
-       * ——对应 ZCode 的「已结束摘要保留到下次成功发送边界」。
+       * 某一时刻落在哪个回合里（毫秒时间戳 → 回合号），按对话快照的回合时间线（宿主 ChatSnapshot.timeline）：
+       * - 早于已加载的最早一个回合的开始：已经滚出对话窗口的历史 → BEFORE_HISTORY；
+       * - 窗口从回合中间开始（最早一个回合没有 turn/start）：更早的分不清 → undefined；
+       * - 落在最后一个回合结束之后一拍（任务比回合收尾晚登记）：归最后一个回合。
+       * 没有时间线（旧宿主 / 兜底数据）时恒为 undefined。
        */
-      const TURN_LEDGER = typeof Map === 'function' ? new Map() : null;
-
-      function ledgerOf(sessionId) {
-        let ledger = TURN_LEDGER ? TURN_LEDGER.get(sessionId) : undefined;
-        if (!ledger) {
-          ledger = { ids: new Set(), lastIdleAt: 0, since: 0, seenAt: 0, wasRunning: undefined };
-          if (TURN_LEDGER) TURN_LEDGER.set(sessionId, ledger);
+      function turnAt(turns, time) {
+        if (typeof time !== 'number' || !turns.turns) return undefined;
+        let last;
+        for (const turn of turns.turnOrder) {
+          const location = turns.turns.get(turn);
+          const start = location?.start?.time;
+          if (typeof start !== 'number') return last;
+          if (time < start - CALL_SKEW_MS) return last ?? BEFORE_HISTORY;
+          last = turn;
+          const end = location?.end?.time;
+          if (typeof end !== 'number' || time <= end + BACKGROUND_ACK_MS) return turn;
         }
-        return ledger;
+        return last;
+      }
+
+      /** 回合是否已经结束：后面已经有了更晚的回合，或者它自己的 turn/end 已到。没有回合信息按「没结束」算。 */
+      function turnClosed(turns, turn) {
+        if (typeof turn !== 'number' || turns.latest === undefined) return false;
+        if (turn < turns.latest) return true;
+        return turns.turns?.get(turn)?.status === 'closed';
       }
 
       /**
-       * 切走再切回时对一次账：离开期间若跑过新回合——出现了上次离开之后创建的子智能体，或起落过
-       * 任何任务（含前台命令：它们也是任务行）——旧总结作废，账本从「最后一次看见」的时刻重新起算，
-       * 否则无人值守的那一轮会和更早的总结并成一份「已完成 N」。
-       * 判断「有没有新回合」用未过滤的名册（`allJobs`，前台命令也在里面）；补记只补算活动的那部分
-       * （`settledJobs`：离开期间起落的后台任务没机会被看见在跑）。每个会话挂载时执行一次（幂等）。
+       * 把活动分到本轮与历史两侧：
+       * - agents / runs / jobs：本轮已结束的子智能体 / 工作流运行 / 后台任务（明细与计数都用）；
+       * - archiveAgents / archiveRuns：更早成功的子智能体与工作流（只计数、不列明细）；
+       * - archived：历史里有已结束的子智能体 / 工作流（不论成败）——它们还有目录可看；
+       * - runningRuns：还在跑的工作流运行（点亮 live）。
+       * 子智能体的回合：有派发调用的按最近一次派发算（同名续接复用同一个子会话，重新执行要回到本轮明细，
+       * ZCode「同一 child 重新执行且 endedAt > dismissed.at」），否则按目录里的创建时间落进哪个回合。
+       * 没进目录的派发（派发即失败：回执 isError、没有子会话）单独记一条，失败 / 被中断分别算失败 / 停止。
        */
-      function rejoinLedger(ledger, agents, settledJobs, allJobs) {
-        if (!ledger.seenAt) return;
-        const away = ledger.seenAt;
-        const newer = (time) => typeof time === 'number' && time > away;
-        const seen = Array.isArray(allJobs) && allJobs.length > 0 ? allJobs : settledJobs;
-        if (!agents.some((agent) => newer(agent.createdAt)) && !seen.some((job) => newer(job.startedAt))) return;
-        ledger.ids.clear();
-        ledger.since = away;
-        for (const job of settledJobs) if (newer(job.startedAt)) ledger.ids.add(jobKey(job));
-      }
-
-      /**
-       * 渲染期做的是单调的「记下在跑的东西」：同一输入重放只会多记一遍同样的 id，不会崩；
-       * 但它不是事务性的（并发渲染里被丢弃的那一次同样会写账）。清零放在提交之后，
-       * 这样新一轮的第一个提交帧不会读到被清了一半的账本。
-       */
-      function useTurnLedger(sessionId, sessionRunning, agents, jobs, settledJobs, runs, allJobs) {
-        const ledger = ledgerOf(sessionId);
-        // useState 只取它的「每次挂载只执行一次」语义。
-        useState(() => rejoinLedger(ledger, agents, settledJobs, allJobs));
-        const record = () => {
-          for (const agent of agents) if (agent.running) ledger.ids.add(agentKey(agent));
-          for (const job of jobs) ledger.ids.add(jobKey(job));
-          runs.forEach((run, index) => {
-            if (run.status === 'running') ledger.ids.add(runKey(run.key ?? index));
+      function scopeActivity({ turns, toolRuns, workflowRuns, children, settledJobs, sessionId, projections }) {
+        const boundary = turns.boundary;
+        const inBatch = (turn) => (turn === undefined || boundary === undefined ? true : turn === BEFORE_HISTORY ? false : turn >= boundary);
+        const agents = [];
+        const runs = [];
+        const jobs = [];
+        const archiveAgents = [];
+        const archiveRuns = [];
+        let archived = false;
+        let runningRuns = 0;
+        const dispatchTurn = new Map();
+        for (const run of toolRuns) {
+          if (!run.agent) continue;
+          const childId = resolveChildId({ meta: run.meta }, run.argName || run.receiptName, sessionId, projections);
+          if (childId) {
+            if (typeof run.turn === 'number') dispatchTurn.set(childId, Math.max(dispatchTurn.get(childId) ?? run.turn, run.turn));
+            continue;
+          }
+          if (run.running || !inBatch(run.turn)) continue;
+          const state = run.failed ? (run.interrupted ? 'ended' : 'failed') : turnClosed(turns, run.turn) ? 'done' : 'idle';
+          if (state === 'idle') continue;
+          agents.push({
+            id: 'call:' + run.id,
+            label: run.argName || run.receiptName || run.name,
+            mode: undefined,
+            external: false,
+            createdAt: run.callTime || 0,
+            timing: undefined,
+            state,
+            running: false,
+            anonymous: true,
           });
-          // 起跑后两帧之间就跑完的极短子智能体：按创建时间补记（只在亲眼看到回合起点时启用）。
-          if (ledger.since > 0) {
-            for (const agent of agents) if (agent.createdAt >= ledger.since) ledger.ids.add(agentKey(agent));
-          }
-        };
-        record();
-        ledger.seenAt = Date.now();
-        ledger.lastIdleAt = sessionRunning ? ledger.lastIdleAt : Date.now();
-        useEffect(() => {
-          const was = ledger.wasRunning;
-          ledger.wasRunning = sessionRunning;
-          if (sessionRunning && was === false) {
-            ledger.ids.clear();
-            ledger.since = ledger.lastIdleAt || Date.now();
-            // 清账后立刻把此刻在跑的记回来：新账本在同一个提交帧里就是完整的，不用等下一次重渲染。
-            record();
-          }
-          // 依赖只有账本与回合状态：record 闭包随每次渲染更新，只在回合边界变化时重跑。
-        }, [ledger, sessionRunning]);
-        return ledger;
+        }
+        for (const child of children) {
+          const turn = dispatchTurn.get(child.id) ?? turnAt(turns, child.createdAt);
+          if (inBatch(turn)) {
+            if (child.running) continue;
+            // 结局未知（子会话摘要还没到）且回合没结束：多半是刚派发还没起跑，不算已结束。
+            if (child.state === 'idle' && !turnClosed(turns, turn)) continue;
+            // 回合都结束了还不知道结局：按成功算（不因为摘要没到就少数一个）。
+            agents.push(child.state === 'idle' ? { ...child, state: 'done' } : child);
+          } else if (child.state === 'done') archiveAgents.push(child);
+          else if (child.state !== 'idle') archived = true;
+        }
+        for (const run of workflowRuns) {
+          if (inBatch(run.turn)) {
+            if (run.status === 'running') runningRuns += 1;
+            else runs.push(run);
+          } else if (run.status === 'completed') archiveRuns.push(run);
+          else if (run.status !== 'running') archived = true;
+        }
+        for (const job of settledJobs) if (inBatch(turnAt(turns, job.startedAt))) jobs.push(job);
+        if (archiveAgents.length > 0 || archiveRuns.length > 0) archived = true;
+        return { agents, runs, jobs, archiveAgents, archiveRuns, archived, runningRuns };
       }
 
       // 结束态 → ZCode 的 ActivityResult；未知状态按「已停止」计，不默认当成功。
       const JOB_RESULT = { completed: 'completed', killed: 'stopped', failed: 'failed' };
       const WORKFLOW_RESULT = { completed: 'completed', cancelled: 'stopped', failed: 'failed', interrupted: 'stopped' };
 
+      /** 子智能体的结局 → ZCode ActivityResult：正常收尾 completed、没正常收尾 stopped、派发失败 failed。 */
+      const agentResult = (agent) => (agent.state === 'done' ? 'completed' : agent.state === 'failed' ? 'failed' : 'stopped');
+
       /**
-       * 活动胶囊该画哪一态（ZCode ConversationStatusPanel 的 activities / endedActivities 模型）：
-       * - live    有在跑的子智能体 / 后台任务 / 工作流；
-       * - summary 回合已结束，且本轮用过子智能体 / 后台任务 / 工作流 →「已完成 N」总结。
-       *           子智能体全停、回合还没收尾的空档什么都不画——总结等本轮会话完成才出现；
-       * - none    本轮没有任何活动。
+       * 活动胶囊该画哪一态（ZCode ConversationStatusPanel 的文案优先级：活跃中 > 失败 > 已完成）：
+       * - live    有在跑的子智能体 / 后台任务 / 工作流 →「活跃中 N」，N = 在跑的条数；
+       * - summary 全部停下（活动一停总结就出现，不等回合收尾）：
+       *             本轮有失败 →「失败 N」；
+       *             否则成功数（本轮成功的 + 更早成功的子智能体与工作流）> 0 →「已完成 N」；
+       *             本轮只有被停掉的 →「已停止 N」；
+       *             只剩历史目录（更早跑过的子智能体 / 工作流）→「已完成 0」，不回退成「活跃」；
+       * - none    什么都没有：不画。
        * 运行中的命令（根工具调用）既不点亮胶囊也不进总结：胶囊会出会退，每跑一条命令就
        * 弹上来再沉下去，整个回合都在闪；命令留在命令目录里，胶囊在时从浮层进。
-       * 标签与计数沿用 ZCode 的 activityResult / activityCount 口径。
+       * 计数沿用 ZCode 的 activityCount：失败数优先、否则成功数；只有被停掉的项时数停止项。
        */
-      function deriveActivity({ agents, liveJobs, settledJobs, workflowRuns, sessionRunning, ledger }) {
+      function deriveActivity({ agents, liveJobs, scope, canNavigate }) {
         const running = agents.filter((agent) => agent.running);
-        const activeRuns = workflowRuns.filter((run) => run.status === 'running');
-        const liveCount = running.length + liveJobs.length + activeRuns.length;
-        const known = (key) => ledger.ids.has(key);
-        const endedAgents = agents.filter((agent) => !agent.running && agent.state !== 'idle' && known(agentKey(agent)));
-        const endedJobs = settledJobs.filter((job) => known(jobKey(job)));
-        const endedRuns = workflowRuns.filter((run, index) => run.status !== 'running' && known(runKey(run.key ?? index)));
+        const liveCount = running.length + liveJobs.length + scope.runningRuns;
         const results = [
-          // 子智能体只有「正常收尾 / 没正常收尾」两种事实，归到 completed / stopped。
-          ...endedAgents.map((agent) => (agent.state === 'done' ? 'completed' : 'stopped')),
-          ...endedJobs.map((job) => JOB_RESULT[job.status] ?? 'stopped'),
-          ...endedRuns.map((run) => WORKFLOW_RESULT[run.status] ?? 'stopped'),
+          ...scope.agents.map(agentResult),
+          ...scope.jobs.map((job) => JOB_RESULT[job.status] ?? 'stopped'),
+          ...scope.runs.map((run) => WORKFLOW_RESULT[run.status] ?? 'stopped'),
         ];
         const failedCount = results.filter((result) => result === 'failed').length;
-        const completedCount = results.filter((result) => result === 'completed').length;
-        const turn = { endedAgents, endedJobs, endedRuns, failedCount, completedCount };
+        const stoppedCount = results.filter((result) => result === 'stopped').length;
+        // 成功数 = 本轮成功的 + 更早成功的子智能体与工作流（后台任务的成功只属于本轮）。
+        const completedCount = results.length - failedCount - stoppedCount + scope.archiveAgents.length + scope.archiveRuns.length;
+        const turn = {
+          endedAgents: scope.agents,
+          endedJobs: scope.jobs,
+          endedRuns: scope.runs,
+          archiveAgents: scope.archiveAgents,
+          archiveRuns: scope.archiveRuns,
+          failedCount,
+          completedCount,
+        };
         if (liveCount > 0) return { mode: 'live', label: 'activity.running', count: liveCount, avatars: running, ...turn };
-        if (sessionRunning || results.length === 0) return { mode: 'none', label: null, count: 0, avatars: EMPTY, ...turn };
-        // 有失败就是失败；一个成功都没有、又有被停掉的才算已停止；其余已完成。
-        const result = failedCount > 0 ? 'failed' : completedCount === 0 ? 'stopped' : 'completed';
-        // 计数沿用 ZCode 的「失败数优先、否则成功数」；只有被停掉的项时数停止项，不显示 0。
-        return { mode: 'summary', label: 'activity.' + result, count: failedCount || completedCount || results.length, avatars: pickAvatars(endedAgents), ...turn };
-      }
-
-      function sessionIsRunning(statuses, sessionId) {
-        let running;
-        try {
-          running = statuses && typeof statuses.get === 'function' ? statuses.get(sessionId)?.running : undefined;
-        } catch (error) {
-          running = undefined;
-        }
-        return running === true;
+        const avatars = pickAvatars(scope.agents.concat(scope.archiveAgents));
+        if (failedCount > 0) return { mode: 'summary', label: 'activity.failed', count: failedCount, avatars, ...turn };
+        if (completedCount > 0) return { mode: 'summary', label: 'activity.completed', count: completedCount, avatars, ...turn };
+        if (stoppedCount > 0) return { mode: 'summary', label: 'activity.stopped', count: stoppedCount, avatars, ...turn };
+        // 只剩历史目录（ZCode hasHistoryEntry）：已完成 0。没有可打开的目录（仅终端历史）就不画。
+        if (scope.archived && canNavigate) return { mode: 'summary', label: 'activity.completed', count: 0, avatars, ...turn };
+        return { mode: 'none', label: null, count: 0, avatars: EMPTY, ...turn };
       }
 
       function reducedMotion() {
@@ -857,7 +903,9 @@
        * 浮层没有锚点可依），且整块 inert（不可点、读屏忽略）。
        */
       function Presence({ target, exitMs, component, build }) {
-        const [view, setView] = useState(() => ({ key: target, phase: target === null ? 'idle' : 'enter' }));
+        // 初次挂载不播入场（ZCode AnimatePresence initial={false}）：页面加载 / 切会话时已经有的总结
+        // 直接就位；只有之后的状态切换（live → summary、none → live …）才走出入场动画。
+        const [view, setView] = useState(() => ({ key: target, phase: 'idle' }));
         const latest = useRef(target);
         latest.current = target;
         const frozen = useRef(null);
@@ -928,8 +976,8 @@
             const node = nodes.get(key);
             if (node?.kind === 'workflow-run' && node.data) {
               if (runs === EMPTY) runs = [];
-              // 带上节点 key：账本按它记账，不受数组下标漂移影响。
-              runs.push({ ...node.data, key });
+              // 带上节点 key 与所属回合：回合决定它归本轮明细还是历史（见 scopeActivity）。
+              runs.push({ ...node.data, key, turn: turnOf(node) });
             }
           }
         }
@@ -939,8 +987,12 @@
 
       const toolCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
-      /** 根工具调用的展示行：{ id, name, running, detail }。容错读取，形状不稳就降级为空。 */
-      function toolRowOf(key, root) {
+      /**
+       * 根工具调用的展示行：{ id, name, running, detail, … }。容错读取，形状不稳就降级为空。
+       * 另带回合归属与派发回执（turn / agent / argName / receiptName / meta / failed / interrupted），
+       * 给 scopeActivity 把 subagent / subagent_fork 的调用归进本轮明细。
+       */
+      function toolRowOf(key, node, root) {
         if (!root || typeof root !== 'object') return null;
         const running = root.kind !== 'tool-result';
         const call = root.call && typeof root.call === 'object' ? root.call : root;
@@ -948,6 +1000,7 @@
         let raw = typeof call.argsRaw === 'string' ? call.argsRaw : (typeof call.arguments === 'string' ? call.arguments : '');
         let detail = '';
         let background = false;
+        let argName = '';
         if (raw !== '') {
           try {
             const parsed = JSON.parse(raw);
@@ -955,6 +1008,7 @@
             else if (parsed && typeof parsed === 'object') {
               // run_in_background: true 的调用立刻返回任务 id，任务此后在后台跑（宿主同款判定 isBackgroundShellCall）。
               background = parsed.run_in_background === true;
+              if (typeof parsed.name === 'string') argName = parsed.name.trim();
               const hit = parsed.command ?? parsed.cmd ?? parsed.prompt ?? parsed.description ?? parsed.path ?? parsed.file_path ?? parsed.pattern ?? parsed.query;
               if (typeof hit === 'string') detail = hit;
               else if (parsed.arguments && typeof parsed.arguments === 'object') {
@@ -971,7 +1025,24 @@
         // time：这一阶段的起始时刻——开着的调用是它的起跑时刻，已结算是结果的落地时刻
         // （见 isForegroundJob / isSettledForegroundJob）。
         const time = typeof root.time === 'number' ? root.time : (typeof root.callTime === 'number' ? root.callTime : undefined);
-        return { id: String(key), name, running, detail: command.slice(0, 90), command, time, background };
+        const failed = root.kind === 'tool-result' && root.isError === true;
+        return {
+          id: String(key),
+          name,
+          running,
+          detail: command.slice(0, 90),
+          command,
+          time,
+          background,
+          turn: turnOf(node, root),
+          agent: isAgentTool(name),
+          argName,
+          receiptName: root.meta && typeof root.meta === 'object' && typeof root.meta.name === 'string' ? root.meta.name : '',
+          meta: root.meta,
+          failed,
+          interrupted: failed && Boolean(root.error) && root.error.code === 'interrupted',
+          callTime: typeof root.callTime === 'number' ? root.callTime : time,
+        };
       }
 
       /** 对话快照里的根工具调用（运行命令）：运行中 + 已完成的按时间顺序。按快照身份缓存。 */
@@ -992,7 +1063,7 @@
           for (const key of order) {
             const node = nodes.get(key);
             if (node?.kind !== 'tool-call' || !node.data?.root) continue;
-            const row = toolRowOf(key, node.data.root);
+            const row = toolRowOf(key, node, node.data.root);
             if (row !== null) {
               if (runs === EMPTY) runs = [];
               runs.push(row);
@@ -1001,6 +1072,54 @@
         }
         toolCache?.set(chat, runs);
         return runs;
+      }
+
+      /** 节点所属的回合：优先节点自带的 Location（宿主 chatNode），其次运行中工具块自带的 turn。都没有 → undefined。 */
+      function turnOf(node, root) {
+        const location = node?.location;
+        if (location && (location.kind === 'step' || location.kind === 'turn') && typeof location.turn?.turn === 'number') return location.turn.turn;
+        return typeof root?.turn === 'number' ? root.turn : undefined;
+      }
+
+      const turnsCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+      const EMPTY_TURNS = { turnOrder: EMPTY, turns: null, latest: undefined, boundary: undefined };
+
+      /**
+       * 对话快照的回合信息（宿主 ChatSnapshot.timeline + 最近一条真实用户消息所在的回合），按快照身份缓存：
+       * - turnOrder / turns：已加载的回合（升序）与各自的位置（turn/start、turn/end 事件与 status）；
+       * - latest：最后一个回合；
+       * - boundary：最近一条真实用户消息（节点 kind === 'user'）所属的回合——ZCode 的「真实输入被接纳」
+       *   边界，见 scopeActivity。对话窗口从回合中间开始、找不到用户消息时为 undefined（一切都算本轮）。
+       * 旧宿主 / 兜底数据没有这些字段时为空。
+       */
+      function selectTurns(value) {
+        let chat;
+        try {
+          chat = value?.views?.get?.('chat');
+        } catch (error) {
+          chat = undefined;
+        }
+        if (!chat || typeof chat !== 'object') return EMPTY_TURNS;
+        const cached = turnsCache?.get(chat);
+        if (cached) return cached;
+        const raw = chat.timeline;
+        const turnOrder = raw && Array.isArray(raw.turnOrder) ? raw.turnOrder : EMPTY;
+        const turns = raw && raw.turns && typeof raw.turns.get === 'function' ? raw.turns : null;
+        let boundary;
+        const order = Array.isArray(chat.order) ? chat.order : EMPTY;
+        const nodes = chat.nodes;
+        if (nodes && typeof nodes.get === 'function') {
+          for (let index = order.length - 1; index >= 0; index--) {
+            const node = nodes.get(order[index]);
+            if (node?.kind === 'user') {
+              boundary = turnOf(node);
+              break;
+            }
+          }
+        }
+        const out = { turnOrder, turns, latest: turnOrder.length > 0 ? turnOrder[turnOrder.length - 1] : undefined, boundary };
+        turnsCache?.set(chat, out);
+        return out;
       }
 
       const NOOP_SUBSCRIBE = () => () => {};
@@ -1231,7 +1350,7 @@
       // 状态定义基础表情；随机动作只改 SVG 的 data 属性与 CSS 变量，不走 React 重渲染。
       //   scanning 运行中：眨眼 → 左右巡视 → 偶尔换表情（focused / confused，至少隔两轮基础动作）
       //   waiting  等待中：三点波浪
-      // 完成 / 结束态带徽标，原版里 motionPaused 静止，这里同样只保留基础表情。
+      // 完成 / 结束 / 派发失败态带徽标，原版里 motionPaused 静止，这里同样只保留基础表情。
       // ------------------------------------------------------------------
 
       const FACE_BASE = { waiting: 'dots', scanning: 'pill' };
@@ -1338,7 +1457,7 @@
         };
       }
 
-      /** 五套眼睛里当前表情那一套由 CSS 显示（.dsc-face [data-eye-expression]{display:none}）。 */
+      /** 六套眼睛里当前表情那一套由 CSS 显示（.dsc-face [data-eye-expression]{display:none}）。 */
       const FACE_EYES = {
         dots: [5, 10, 15].map((cx) => h('circle', { key: cx, cx, cy: 10, r: 1.5 })),
         pill: [7, 13].map((x) => h('rect', { key: x, x, y: 6, width: 4, height: 6, rx: 2 })),
@@ -1347,6 +1466,12 @@
           key: x,
           transform: `translate(${x} 0)`,
           d: index === 0 ? 'M0 6 L4 8 V10 A2 2 0 0 1 0 10 Z' : 'M0 8 L4 6 V10 A2 2 0 0 1 0 10 Z',
+        })),
+        // sad：派发即失败的脸（ZCode faceState: failed → sad）。
+        sad: [7, 13].map((x, index) => h('path', {
+          key: x,
+          transform: `translate(${x} 0)`,
+          d: index === 0 ? 'M0 8 L4 6 V10 A2 2 0 0 1 0 10 Z' : 'M0 6 L4 8 V10 A2 2 0 0 1 0 10 Z',
         })),
         confused: [7, 13].map((x, index) => {
           const short = index === 1;
@@ -1365,7 +1490,7 @@
         const body = mono ? 'var(--dsw-alias-label-tertiary)' : FACE_COLORS[hash % FACE_COLORS.length];
         const ink = mono ? 'var(--dsw-specific-menu)' : 'var(--dsc-face-eye)';
         const waiting = mono || state === 'idle';
-        const expression = waiting ? 'dots' : state === 'done' ? 'happy' : 'pill';
+        const expression = waiting ? 'dots' : state === 'done' ? 'happy' : state === 'failed' ? 'sad' : 'pill';
         const motionState = !mono && state === 'running' ? 'scanning' : !mono && state === 'idle' ? 'waiting' : null;
         useEffect(() => {
           const face = ref.current;
@@ -1413,7 +1538,7 @@
               // 闭眼单独画横胶囊，避免纵向缩放把端部圆角压成细线。
               h('g', { key: 'closed', className: 'dsc-face-closed' }, [7, 13].map((x) => h('rect', { key: x, x, y: 8, width: 4, height: 2, rx: 1 }))),
             ]),
-            state === 'done' || state === 'ended'
+            state === 'done' || state === 'ended' || state === 'failed'
               ? h('g', { key: 'badge', fill: 'none' }, [
                   // 徽标整体画在 viewBox 之内（圆心 5,15 半径 5）——overflow:visible 的脸
                   // 曾经把徽标圆戳出方形 2.5 单位，在胶囊头像堆里压到左缘圆角上（穿模）。
@@ -1423,7 +1548,11 @@
                     cx: 5,
                     cy: 15,
                     r: 5,
-                    fill: state === 'done' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)',
+                    fill: state === 'done'
+                      ? 'var(--dsw-alias-state-success-primary)'
+                      : state === 'failed'
+                        ? 'var(--dsw-alias-state-error-primary)'
+                        : 'var(--dsw-alias-label-tertiary)',
                     stroke: 'var(--dsc-face-ring)',
                     strokeWidth: 1.5,
                   }),
@@ -1436,7 +1565,13 @@
                         strokeLinecap: 'round',
                         strokeLinejoin: 'round',
                       })
-                    : h('rect', { key: 'square', x: 3.2, y: 13.2, width: 3.6, height: 3.6, rx: 0.6, fill: 'var(--dsw-specific-menu)' }),
+                    : state === 'failed'
+                      // 失败徽标：感叹号（ZCode AgentResultBadge 的 failed），按本头像的徽标圆心 5,15 / 半径 5 换算。
+                      ? h('g', { key: 'bang', fill: 'var(--dsw-alias-label-on-accent,#fff)' }, [
+                          h('rect', { key: 'bar', x: 4.3, y: 12, width: 1.4, height: 3.6, rx: 0.7 }),
+                          h('circle', { key: 'dot', cx: 5, cy: 17.2, r: 0.75 }),
+                        ])
+                      : h('rect', { key: 'square', x: 3.2, y: 13.2, width: 3.6, height: 3.6, rx: 0.6, fill: 'var(--dsw-specific-menu)' }),
                 ])
               : null,
           ],
@@ -1609,6 +1744,8 @@
       // ------------------------------------------------------------------
 
       function modeLabel(agent, t) {
+        // 没进目录的派发（anonymous）没有模式可言。
+        if (agent.anonymous) return '';
         if (agent.external) return t('mode.external');
         if (agent.mode === 'one-shot') return t('mode.one-shot');
         if (agent.mode === 'continuable') return t('mode.continuable');
@@ -1619,6 +1756,7 @@
         if (agent.running) return t('agent.running');
         if (agent.state === 'done') return t('agent.done');
         if (agent.state === 'ended') return t('agent.ended');
+        if (agent.state === 'failed') return t('agent.failed');
         return t('agent.idle');
       }
 
@@ -1688,7 +1826,7 @@
           !agent.running,
         );
         const canStop = agent.running && !agent.external && typeof onStop === 'function';
-        const canOpen = !agent.external && typeof onOpen === 'function';
+        const canOpen = !agent.external && !agent.anonymous && typeof onOpen === 'function';
         const elapsed = elapsedOf(agent.timing, agent.running, now);
         const detail = agent.title && agent.title !== agent.label ? agent.title : undefined;
         const sub = [detail, modeLabel(agent, t), stateLabel(agent, t), elapsed === undefined ? null : formatDuration(elapsed, t)].filter(Boolean).join(' · ');
@@ -2453,14 +2591,15 @@
       /**
        * 智能体活动胶囊。`activity` 是 deriveActivity 的结果：
        * live = 运行中的名册（可停止）+ 本轮已结束的 + 运行中的命令；
-       * summary = 本轮总结（用量小结 + 已结束的子智能体 / 后台任务）。
+       * summary = 本轮明细（用量小结 + 已结束的子智能体 / 后台任务 / 工作流）+ 更早的成功数；
+       *            只剩历史目录时浮层里只有目录（ZCode「仅目录，无顶部空白分割线」）。
        * 两者共用同一套下钻目录（子智能体 / 工作流 / 命令）。
        */
       function ActivityCapsule({ sessionId, activity, children, liveJobs, commands, workflowRuns, toolRuns, projections, summaries, statuses, jobs, open, onToggle, onClose, actions, t }) {
         const anchorRef = useRef(null);
         const [view, setView] = useState('root');
         const [expanded, setExpanded] = useState(() => new Set());
-        const { mode, endedAgents, endedJobs, endedRuns } = activity;
+        const { mode, endedAgents, endedJobs, endedRuns, archiveAgents, archiveRuns } = activity;
         const live = mode === 'live';
         const now = useTicker(open && live);
         useEffect(() => {
@@ -2527,9 +2666,13 @@
           const commandsView = live && commands.length > 0
             ? h('ul', { key: 'commands', className: 'dsc-list' }, commands.map((run) => h(CommandRow, { key: run.id, run, t })))
             : null;
-          // 总结态顶部的用量小结（「各自用了多少个」），只算本轮。
-          if (!live) {
+          // 总结态顶部的用量小结（「各自用了多少个」）：本轮明细一行；更早的成功另起一行
+          // （计入胶囊数字、不列明细）。本轮没有任何已结束的明细时两行都不画，浮层里只有目录。
+          if (!live && (endedAgents.length > 0 || endedJobs.length > 0 || endedRuns.length > 0)) {
             sections.push(h('div', { key: 'summary', className: 'dsc-summary' }, t('summary.counts', { agents: endedAgents.length, jobs: endedJobs.length, flows: endedRuns.length })));
+            if (archiveAgents.length > 0 || archiveRuns.length > 0) {
+              sections.push(h('div', { key: 'earlier', className: 'dsc-summary' }, t('summary.earlier', { agents: archiveAgents.length, flows: archiveRuns.length })));
+            }
           }
           if (running.length > 0) {
             sections.push(h('ul', { key: 'running', className: 'dsc-list' }, running.map((agent) => h(AgentRow, { key: agent.id, agent, now, onStop: stopChild, onOpen: canNavigate ? openChild : undefined, t }))));
@@ -2727,6 +2870,7 @@
         const statuses = useSessionStatus(selectSelf);
         const workflowRuns = useConversation(selectWorkflowRuns);
         const toolRuns = useConversation(selectToolRuns);
+        const turns = useConversation(selectTurns);
         const jobRows = useJobRows(jobs, sessionId);
         // 名册里的空行（宿主不会给，仅防御）：不滤掉的话下面取字段会抛，整条 dock 退到兜底。
         const safeRows = useMemo(() => (Array.isArray(jobRows) ? jobRows.filter(Boolean) : EMPTY), [jobRows]);
@@ -2790,11 +2934,13 @@
         const showTodo = todos.length > 0 || openId === 'todo';
         // 运行中的命令不点亮胶囊（见 deriveActivity），胶囊在时只在 live 浮层里列出。
         const runningCommands = useMemo(() => toolRuns.filter((run) => run.running), [toolRuns]);
-        const sessionRunning = sessionIsRunning(statuses, sessionId);
-        // 三态见 deriveActivity：有活在跑 → live；本轮结束且用过智能体 / 任务 → summary；
-        // 本轮没活动 → 不画。运行中的子智能体 / 后台任务 / 工作流记进本轮账本。
-        const ledger = useTurnLedger(sessionId, sessionRunning, children, liveJobs, settledJobs, workflowRuns, safeRows);
-        const activity = deriveActivity({ agents: children, liveJobs, settledJobs, workflowRuns, sessionRunning, ledger });
+        // 三态见 deriveActivity：有活在跑 → live；全部停下 → summary（本轮明细 + 更早的成功数，常驻）；
+        // 什么都没有 → 不画。全部从持久数据推导（目录投影 + 回合时间线 + 任务名册），不靠页面内存。
+        const scope = useMemo(
+          () => scopeActivity({ turns, toolRuns, workflowRuns, children, settledJobs, sessionId, projections }),
+          [turns, toolRuns, workflowRuns, children, settledJobs, sessionId, projections],
+        );
+        const activity = deriveActivity({ agents: children, liveJobs, scope, canNavigate: typeof actions.openSession === 'function' });
         const target = activity.mode === 'none' ? null : activity.mode;
         // 胶囊退场就没有锚点了：浮层随之收起（待办浮层不受影响，仍由用户自行收起）。
         useEffect(() => {
