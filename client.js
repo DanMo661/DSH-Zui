@@ -1428,11 +1428,14 @@
           });
         };
         const chooseModel = (group, model) => {
-          if (current && current.provider === group.id && current.model === model.id) {
-            close();
-            return;
-          }
-          submit({ provider: group.id, model: model.id });
+          // 点已选中的模型不再关面板（用户自己点别处关）。
+          if (current && current.provider === group.id && current.model === model.id) return;
+          // 换模型时保留当前思考强度：不带 reasoningEffort 会被重置成新模型的默认档；
+          // 只在新模型支持同一档位 id 时才带上，避免未知档位导致提交失败。
+          const target = group.models.find((m) => m.id === model.id);
+          const supports = Boolean(target && target.reasoning && target.reasoning.efforts.some((l) => l.id === effectiveEffort));
+          const keepEffort = effectiveEffort === undefined || !supports ? {} : { reasoningEffort: effectiveEffort };
+          submit({ provider: group.id, model: model.id, ...keepEffort }, { keepOpen: true });
         };
         const chooseEffort = (effort) => {
           if (!current) return;
@@ -1831,11 +1834,12 @@
           });
         };
         const chooseModel = (group, model) => {
-          if (vm.current && vm.current.provider === group.id && vm.current.model === model.id) {
-            close();
-            return;
-          }
-          submit({ provider: group.id, model: model.id });
+          // 点已选中的模型不再关面板（用户自己点别处关）。
+          if (vm.current && vm.current.provider === group.id && vm.current.model === model.id) return;
+          const target = group.models.find((m) => m.id === model.id);
+          const supports = Boolean(target && target.reasoning && target.reasoning.efforts.some((l) => l.id === vm.effectiveEffort));
+          const keepEffort = vm.effectiveEffort === undefined || !supports ? {} : { reasoningEffort: vm.effectiveEffort };
+          submit({ provider: group.id, model: model.id, ...keepEffort }, { keepOpen: true });
         };
         const chooseEffort = (effort) => {
           if (!vm.current) return;
