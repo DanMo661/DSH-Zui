@@ -616,41 +616,90 @@
 
       const isLiveJob = (job) => Boolean(job) && (job.status === 'running' || job.status === 'stopping');
 
-      const normalizeText = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
+      function normalizeText(value) {
+        return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+      }
 
-      /** 工具调用结算后，它的任务行再过多久还没结，就不算那次调用的了（见 isForegroundJob）。 */
+      /** 极简的可订阅计数器：值一变，用 useSyncExternalStore 订阅它的组件就重渲染。 */
+      function createRevisionSource() {
+        const listeners = new Set();
+        let revision = 0;
+        return {
+          getSnapshot: () => revision,
+          subscribe(listener) {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+          bump() {
+            revision += 1;
+            listeners.forEach((listener) => listener());
+          },
+        };
+      }
+
+      /** 工具调用结算后，它的任务行再过多久还没结，就不算那次调用的了（见 jobOrigin）。 */
       const FOREGROUND_GRACE_MS = 5000;
 
       /** 容忍任务登记时刻与工具调用事件时刻之间的毫秒级偏差。 */
       const CALL_SKEW_MS = 1000;
 
+      /** run_in_background 调用返回任务 id 之前，任务最多先跑这么久。 */
+      const BACKGROUND_ACK_MS = 10000;
+
       /**
-       * 这条在跑的任务是不是某次前台 shell 调用留下的。宿主把前台调用也登记成任务（label = 命令），
-       * `calls` 是命令全文 → 出处调用（`open`：还开着 / 否则 `time` 为结算时刻）。
-       * - 还开着的调用：只认「不早于它起跑」的任务。同一命令更早另起的后台任务（开始得更早）
-       *   不是它留下的，照常算活动；
-       * - 已结算的调用：工具调用结算后任务行还要再过一小会儿才结——只认「结算不久」且
-       *   「结算时刻不早于任务开始时刻」的任务。结算超过宽限期还在跑的，是超时后被提升为后台的
-       *   同一个任务，或之后另起的同命令后台任务，照常算活动。
+       * 一条任务出自哪次工具调用。宿主没有暴露任务与调用的 id 关联，只能按命令全文对账：
+       * `calls`：前台调用，命令 → `{ open, time }`（开着的 `time` 是起跑时刻，已结算的是结算时刻）；
+       * `backgroundCalls`：后台调用，命令 → 结算时刻数组。
+       * - background：对得上一条 run_in_background 调用（它的结算时刻落在任务开始后的返回窗口内）。
+       *   同一命令先后各跑一次时前台调用可能「认领」错任务，所以后台调用优先；
+       * - foreground：对得上还开着的前台调用，且任务不早于它起跑——同一命令更早另起的后台任务不是它留下的；
+       * - settled-call：对得上已结算的前台调用（是不是它的任务要看宽限期，见 isForegroundJob）；
+       * - none：对不上任何调用。
+       * 调用缺起跑 / 结算时刻时（宿主保证有，仅防御）一律按「对得上」处理。
        */
-      function isForegroundJob(job, calls, now) {
-        const call = calls.get(normalizeText(job.label));
-        if (call === undefined) return false;
-        if (call.open) return typeof call.time !== 'number' || typeof job.startedAt !== 'number' || job.startedAt >= call.time - CALL_SKEW_MS;
-        if (typeof call.time !== 'number') return false;
-        return now - call.time < FOREGROUND_GRACE_MS && (typeof job.startedAt !== 'number' || call.time >= job.startedAt - CALL_SKEW_MS);
+      function jobOrigin(job, calls, backgroundCalls) {
+        const key = normalizeText(job.label);
+        const acks = backgroundCalls.get(key);
+        if (acks !== undefined && typeof job.startedAt === 'number') {
+          for (const time of acks) {
+            if (time >= job.startedAt - CALL_SKEW_MS && time - job.startedAt <= BACKGROUND_ACK_MS) return 'background';
+          }
+        }
+        const call = calls.get(key);
+        if (call === undefined) return 'none';
+        if (call.open) {
+          return typeof call.time !== 'number' || typeof job.startedAt !== 'number' || job.startedAt >= call.time - CALL_SKEW_MS ? 'foreground' : 'none';
+        }
+        return 'settled-call';
       }
 
       /**
-       * 已结算的任务是不是随某次前台调用一起收尾的。和 isForegroundJob 的区别：没有「结算不久」
-       * 这一条——历史前台调用的任务早就不跑了，照样算前台；但调用结算之后还继续跑了超过宽限期的，
-       * 是超时被提升为后台的同一个任务，算活动。
+       * 这条在跑的任务是不是某次前台 shell 调用留下的（不算活动）。宿主把前台调用也登记成任务
+       * （label = 命令），工具调用结算后任务行还要再过一小会儿才结——所以已结算的调用只在结算后的
+       * 宽限期内认领；结算超过宽限期还在跑的，是超时后被提升为后台的同一个任务，或之后另起的
+       * 同命令后台任务，照常算活动。
        */
-      function isSettledForegroundJob(job, calls) {
-        const call = calls.get(normalizeText(job.label));
-        if (call === undefined || call.open || typeof call.time !== 'number') return false;
-        if (typeof job.finishedAt === 'number' && job.finishedAt - call.time >= FOREGROUND_GRACE_MS) return false;
-        return typeof job.startedAt !== 'number' || call.time >= job.startedAt - CALL_SKEW_MS;
+      function isForegroundJob(job, calls, backgroundCalls, now) {
+        const origin = jobOrigin(job, calls, backgroundCalls);
+        if (origin === 'foreground') return true;
+        if (origin !== 'settled-call') return false;
+        const settled = calls.get(normalizeText(job.label)).time;
+        if (typeof settled !== 'number') return true;
+        return now - settled < FOREGROUND_GRACE_MS;
+      }
+
+      /**
+       * 已结算的任务是不是随某次前台调用一起收尾的（不进总结）。和 isForegroundJob 的区别：
+       * 没有「结算不久」这一条——历史前台调用的任务早就不跑了，照样算前台；但调用结算之后还继续跑了
+       * 超过宽限期的，是超时被提升为后台的同一个任务，算活动。
+       */
+      function isSettledForegroundJob(job, calls, backgroundCalls) {
+        if (jobOrigin(job, calls, backgroundCalls) !== 'settled-call') return false;
+        const settled = calls.get(normalizeText(job.label)).time;
+        if (typeof settled !== 'number') return true;
+        return !(typeof job.finishedAt === 'number' && job.finishedAt - settled >= FOREGROUND_GRACE_MS);
       }
 
       /** 胶囊里的头像名额：先给运行中，其次已完成，再按创建时间新→旧；展示时已完成的在左。 */
@@ -693,18 +742,20 @@
       }
 
       /**
-       * 切走再切回时对一次账：离开期间若跑过新回合（出现了上次离开之后创建的子智能体 /
-       * 后台任务），旧总结作废，账本从「最后一次看见」的时刻重新起算——否则无人值守的
-       * 那一轮会和更早的总结并成一份「已完成 N」。每个会话挂载时执行一次（幂等）。
+       * 切走再切回时对一次账：离开期间若跑过新回合——出现了上次离开之后创建的子智能体，或起落过
+       * 任何任务（含前台命令：它们也是任务行）——旧总结作废，账本从「最后一次看见」的时刻重新起算，
+       * 否则无人值守的那一轮会和更早的总结并成一份「已完成 N」。
+       * 判断「有没有新回合」用未过滤的名册（`allJobs`，前台命令也在里面）；补记只补算活动的那部分
+       * （`settledJobs`：离开期间起落的后台任务没机会被看见在跑）。每个会话挂载时执行一次（幂等）。
        */
-      function rejoinLedger(ledger, agents, settledJobs) {
+      function rejoinLedger(ledger, agents, settledJobs, allJobs) {
         if (!ledger.seenAt) return;
         const away = ledger.seenAt;
         const newer = (time) => typeof time === 'number' && time > away;
-        if (!agents.some((agent) => newer(agent.createdAt)) && !settledJobs.some((job) => newer(job.startedAt))) return;
+        const seen = Array.isArray(allJobs) && allJobs.length > 0 ? allJobs : settledJobs;
+        if (!agents.some((agent) => newer(agent.createdAt)) && !seen.some((job) => newer(job.startedAt))) return;
         ledger.ids.clear();
         ledger.since = away;
-        // 离开期间起落的后台任务没机会被看见在跑，按开始时间补记进这一轮。
         for (const job of settledJobs) if (newer(job.startedAt)) ledger.ids.add(jobKey(job));
       }
 
@@ -713,10 +764,10 @@
        * 但它不是事务性的（并发渲染里被丢弃的那一次同样会写账）。清零放在提交之后，
        * 这样新一轮的第一个提交帧不会读到被清了一半的账本。
        */
-      function useTurnLedger(sessionId, sessionRunning, agents, jobs, settledJobs, runs) {
+      function useTurnLedger(sessionId, sessionRunning, agents, jobs, settledJobs, runs, allJobs) {
         const ledger = ledgerOf(sessionId);
         // useState 只取它的「每次挂载只执行一次」语义。
-        useState(() => rejoinLedger(ledger, agents, settledJobs));
+        useState(() => rejoinLedger(ledger, agents, settledJobs, allJobs));
         const record = () => {
           for (const agent of agents) if (agent.running) ledger.ids.add(agentKey(agent));
           for (const job of jobs) ledger.ids.add(jobKey(job));
@@ -2662,7 +2713,13 @@
       // ------------------------------------------------------------------
 
       function StatusRow(props) {
-        const { sessionId, useProjection, useSessions, useSessionStatus, useConversation, t: tProp, jobs, actions, lang } = props;
+        const { sessionId, useProjection, useSessions, useSessionStatus, useConversation, t: tProp, actions, lang } = props;
+        // jobs 是个 holder（见 apply）：服务到位 / 撤离时只换里面的值并通知重渲染，dock 不重挂。
+        const jobsWatch = props.jobsWatch;
+        const jobsRevision = typeof jobsWatch === 'object' && jobsWatch ? useSyncExternalStore(jobsWatch.subscribe, jobsWatch.getSnapshot) : 0;
+        const holder = props.jobs;
+        const jobs = holder && typeof holder === 'object' && Object.prototype.hasOwnProperty.call(holder, 'current') ? holder.current : holder;
+        void jobsRevision;
         const t = useMemo(() => makeT(tProp, lang), [tProp, lang]);
         const todoValue = useProjection('todos');
         const projections = useSessions(selectProjections);
@@ -2671,31 +2728,61 @@
         const workflowRuns = useConversation(selectWorkflowRuns);
         const toolRuns = useConversation(selectToolRuns);
         const jobRows = useJobRows(jobs, sessionId);
+        // 名册里的空行（宿主不会给，仅防御）：不滤掉的话下面取字段会抛，整条 dock 退到兜底。
+        const safeRows = useMemo(() => (Array.isArray(jobRows) ? jobRows.filter(Boolean) : EMPTY), [jobRows]);
         const children = useMemo(() => buildChildren(projections?.[sessionId], summaries, statuses), [projections, summaries, statuses, sessionId]);
         // 任务名册里混着三类不算「活动」的行：
         // ① 前台 shell 调用——宿主把每条命令都登记成一条「工具自己等着它跑完」的任务（label 就是命令），
-        //    跑完即结。对话里对应的根工具调用就是它的出处（见 isForegroundJob / isSettledForegroundJob）。
+        //    跑完即结。对话里对应的根工具调用就是它的出处（见 jobOrigin）。
         //    不剔除的话每跑一条命令胶囊就弹上来又沉下去（ZCode 只有后台 bash 才算活动）；
         // ② 工作流运行自己登记的 workflow 任务——已由 workflow-run 节点表示，再算一次就重复。
         // 在跑的和已结算的都剔：已结算的前台任务若留下，离开期间只跑过命令的回合会在切回时冒出一个总结。
-        const jobCalls = useMemo(() => {
-          // 前台调用的出处：命令全文 → { open：还开着 / time：开着的记起跑时刻，已结算的记结算时刻 }。
-          // 同一命令出现多次时取最近一次。后台调用（run_in_background）不算出处。
+        const { calls: jobCalls, backgroundCalls } = useMemo(() => {
           const calls = new Map();
+          const backgroundCalls = new Map();
           for (const run of toolRuns) {
-            if (run.command && !run.background) calls.set(run.command, { open: run.running, time: run.time });
+            if (!run.command) continue;
+            if (run.background) {
+              // run_in_background 调用立刻返回任务 id：结算时刻就是它「认领」任务的凭据。
+              if (run.running || typeof run.time !== 'number') continue;
+              const acks = backgroundCalls.get(run.command);
+              if (acks) acks.push(run.time);
+              else backgroundCalls.set(run.command, [run.time]);
+            } else {
+              // 前台调用：命令 → { open：还开着（time 为起跑时刻）/ 已结算（time 为结算时刻） }；同一命令取最近一次。
+              calls.set(run.command, { open: run.running, time: run.time });
+            }
           }
-          return calls;
+          return { calls, backgroundCalls };
         }, [toolRuns]);
-        const liveJobs = useMemo(() => {
+        // 宽限到期要重新判定：被暂时忽略的任务到点后自己变成活动，不用等名册或对话快照更新。
+        const [graceTick, setGraceTick] = useState(0);
+        const live = useMemo(() => {
           const now = Date.now();
-          return Array.isArray(jobRows)
-            ? jobRows.filter((job) => isLiveJob(job) && job.kind !== 'workflow' && !isForegroundJob(job, jobCalls, now))
-            : EMPTY;
-        }, [jobRows, jobCalls]);
-        const settledJobs = useMemo(() => (Array.isArray(jobRows)
-          ? jobRows.filter((job) => !isLiveJob(job) && job.kind !== 'workflow' && !isSettledForegroundJob(job, jobCalls))
-          : EMPTY), [jobRows, jobCalls]);
+          const kept = [];
+          let expiry = Infinity;
+          for (const job of safeRows) {
+            if (!isLiveJob(job) || job.kind === 'workflow') continue;
+            if (isForegroundJob(job, jobCalls, backgroundCalls, now)) {
+              if (jobOrigin(job, jobCalls, backgroundCalls) === 'settled-call') {
+                expiry = Math.min(expiry, jobCalls.get(normalizeText(job.label)).time + FOREGROUND_GRACE_MS);
+              }
+              continue;
+            }
+            kept.push(job);
+          }
+          return { jobs: kept, expiry };
+        }, [safeRows, jobCalls, backgroundCalls, graceTick]);
+        const liveJobs = live.jobs;
+        useEffect(() => {
+          if (!Number.isFinite(live.expiry)) return undefined;
+          const timer = setTimeout(() => setGraceTick((tick) => tick + 1), Math.max(0, live.expiry - Date.now()) + 50);
+          return () => clearTimeout(timer);
+        }, [live.expiry]);
+        const settledJobs = useMemo(
+          () => safeRows.filter((job) => !isLiveJob(job) && job.kind !== 'workflow' && !isSettledForegroundJob(job, jobCalls, backgroundCalls)),
+          [safeRows, jobCalls, backgroundCalls],
+        );
         const todos = Array.isArray(todoValue) ? todoValue : EMPTY;
         const [openId, setOpenId] = useState(null);
         const toggle = useCallback((id) => setOpenId((current) => (current === id ? null : id)), []);
@@ -2706,7 +2793,7 @@
         const sessionRunning = sessionIsRunning(statuses, sessionId);
         // 三态见 deriveActivity：有活在跑 → live；本轮结束且用过智能体 / 任务 → summary；
         // 本轮没活动 → 不画。运行中的子智能体 / 后台任务 / 工作流记进本轮账本。
-        const ledger = useTurnLedger(sessionId, sessionRunning, children, liveJobs, settledJobs, workflowRuns);
+        const ledger = useTurnLedger(sessionId, sessionRunning, children, liveJobs, settledJobs, workflowRuns, safeRows);
         const activity = deriveActivity({ agents: children, liveJobs, settledJobs, workflowRuns, sessionRunning, ledger });
         const target = activity.mode === 'none' ? null : activity.mode;
         // 胶囊退场就没有锚点了：浮层随之收起（待办浮层不受影响，仍由用户自行收起）。
@@ -2989,30 +3076,22 @@
             },
           };
 
-          /**
-           * 注册 dock 条目。jobs 是可选服务：它到位后带上它重挂一次（后台任务名册随之出现），
-           * 卸载时再挂回不带 jobs 的版本——除此之外不再有别的重挂理由。
-           */
-          const mount = (jobs) =>
-            ctx.slots.inject(SLOT, () =>
-              ctx.slots.register({ name: SLOT, id: TODO_ID, priority: TODO_PRIORITY, order: 0, locale: NS }, (props) => {
-                const entryProps = { ...props, jobs, actions, lang, t };
-                return h(StatusBoundary, { fallbackProps: entryProps }, h(StatusDock, entryProps));
-              }),
-            );
-          let disposeDock = mount(undefined);
-          // jobs 是可选服务：到位后带上它重挂一次，撤掉时挂回不带 jobs 的版本。
-          // 插件自己卸载时作用域会一并释放——那时只清理，不在垂死的 fiber 上再注册一次。
-          let alive = true;
-          ctx.effect(() => () => {
-            alive = false;
-          }, PLUGIN_ID + ': lifetime');
+          // jobs 是可选服务。dock 只注册一次：服务到位 / 撤离时只换 holder 里的值并发一次修订通知，
+          // 让条目自己重渲染——不重挂（重挂会重放入场动画；卸载期重挂还会把条目留在垂死的 fiber 上）。
+          const jobsHolder = { current: undefined };
+          const jobsWatch = createRevisionSource();
+          const entryProps = (props) => ({ ...props, jobs: jobsHolder, jobsWatch, actions, lang, t });
+          ctx.slots.inject(SLOT, () =>
+            ctx.slots.register({ name: SLOT, id: TODO_ID, priority: TODO_PRIORITY, order: 0, locale: NS }, (props) =>
+              h(StatusBoundary, { fallbackProps: entryProps(props) }, h(StatusDock, entryProps(props))),
+            ),
+          );
           ctx.inject(['jobs'], (scope) => {
-            disposeDock();
-            disposeDock = mount(scope.jobs);
+            jobsHolder.current = scope.jobs;
+            jobsWatch.bump();
             return () => {
-              disposeDock();
-              if (alive) disposeDock = mount(undefined);
+              jobsHolder.current = undefined;
+              jobsWatch.bump();
             };
           });
           // 对话流中的子智能体工具卡（keyed 命中替换内置 DetailsRow；出错时它接管）。
