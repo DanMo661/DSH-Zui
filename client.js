@@ -246,7 +246,7 @@
     // 正上方。right/justify-self 显式写成 auto/normal：万一页面上残留旧版本样式表
     // （HMR 重建累积），旧规则的 right:anchor(right)、justify-self:anchor-center 会
     // 与新规则合并成「锚点居中后再平移半个宽度」的错误级联，把面板推离胶囊——已踩坑。
-    // 胶囊太靠边时由 Popover 里的 usePopoverClamp 补像素位移；开面板后还会实测一次，
+    // 浮层定位：开面板时用 JS 实测一次并永久冻结（见 fallbackAnchoredPosition 的 freeze）；
     // 真没居中就整体切到 JS 定位。不支持锚点定位的旧内核直接走 JS 兜底（见 Popover）。
     '.dsc-popover{z-index:1100;box-sizing:border-box;position:fixed;position-anchor:var(--dsc-anchor);bottom:calc(anchor(top) + 8px);left:anchor(center);right:auto;justify-self:normal;translate:-50% 0;width:fit-content;min-width:min(280px,100vw - 24px);max-width:min(340px,100vw - 24px);max-height:min(60dvh,calc(100dvh - 128px));overflow:hidden auto;padding:6px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
     '.dsc-head{display:flex;align-items:center;gap:6px;min-height:32px;padding:2px 4px 6px 2px;font-weight:500;color:var(--dsw-alias-label-primary)}',
@@ -358,11 +358,7 @@
     '.dsc-modeltrigger[disabled]{opacity:.55;cursor:default}',
     '@media(hover:hover){.dsc-modeltrigger:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}}',
     '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
-    // 几何恒定：模型名/档位名/右侧图标槽都是固定宽——换模型、提交 busy 时触发器
-    // 一像素都不挪，锚定在它上面的面板就不会「震」。
-    '.dsc-modeltrigger .dsc-mrow-name{width:15ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-    '.dsc-modeltrigger .dsc-modelseat-effort{min-width:5ch}',
-    '.dsc-modeltrigger .dsc-trigger-glyph{flex:none;width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center}',
+    '.dsc-modeltrigger .dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.dsc-mrow:focus-visible,.dsc-effort-pill:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     // ---- 回合触发标记：keyed 接管 turn-trigger，事件带发送者头像脸与身份 ----
     '.dsc-trigger{display:flex;align-items:flex-start;gap:6px;margin:2px 0;padding:1px 8px 1px 0}',
@@ -716,7 +712,7 @@
       // （测量锚点与面板矩形，跟随滚动 / 缩放，约束在视口内）。
       // ------------------------------------------------------------------
 
-      function fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled }) {
+      function fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled, freeze }) {
         const [position, setPosition] = useState(null);
         useLayoutEffect(() => {
           if (!open || !enabled) {
@@ -736,6 +732,9 @@
             setPosition((current) => (current && current.left === left && current.top === top ? current : { left, top }));
           };
           place();
+          // 位置冻结：开面板时定位一次就不再跟随——触发器文字长短、提交 busy、内容
+          // 增删都不会挪动已打开的面板（用户反馈的「震」由此而来）。
+          if (freeze) return undefined;
           // 内容增删（子代理完成、行数变化）会改面板宽度，头像增删会改胶囊宽度，
           // 都用 RO 重新落位。
           const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
@@ -748,43 +747,8 @@
             window.removeEventListener('resize', place);
             window.removeEventListener('scroll', place, true);
           };
-        }, [open, enabled, anchorRef, panelRef]);
+        }, [open, enabled, anchorRef, panelRef, freeze]);
         return position;
-      }
-
-      /**
-       * CSS 锚点定位路径的水平夹取：面板靠 left:anchor(center) + translate:-50% 居中在
-       * 胶囊上方，但胶囊贴近视口边缘时面板会伸出去；这里量一下理想位置，超出视口就返回
-       * 一个像素级补偿值（拼进 translate），把面板整体拉回视口内。
-       */
-      function usePopoverClamp({ open, anchorRef, panelRef, enabled }) {
-        const [shift, setShift] = useState(0);
-        useLayoutEffect(() => {
-          if (!open || !enabled) {
-            setShift(0);
-            return undefined;
-          }
-          const clamp = () => {
-            const anchor = anchorRef.current?.getBoundingClientRect();
-            const panel = panelRef.current;
-            if (!anchor || !panel) return;
-            const margin = 12;
-            const width = panel.offsetWidth;
-            const idealLeft = anchor.left + anchor.width / 2 - width / 2;
-            const wantLeft = Math.max(margin, Math.min(idealLeft, window.innerWidth - margin - width));
-            const next = wantLeft - idealLeft;
-            setShift((current) => (current === next ? current : next));
-          };
-          clamp();
-          const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(clamp) : null;
-          if (observer && panelRef.current) observer.observe(panelRef.current);
-          window.addEventListener('resize', clamp);
-          return () => {
-            if (observer) observer.disconnect();
-            window.removeEventListener('resize', clamp);
-          };
-        }, [open, enabled, anchorRef, panelRef]);
-        return shift;
       }
 
       // ------------------------------------------------------------------
@@ -1002,18 +966,14 @@
       // ------------------------------------------------------------------
 
       /**
-       * 浮层：portal 到 body。优先 CSS 锚点定位（面板经共享的 --dsc-anchor 变量锚在
-       * 触发胶囊上方居中，样式见 .dsc-popover 规则），开面板后实测校验，没对准或内核
-       * 不支持时切 JS 定位兜底。外点或 Escape 关闭；Escape 在这里被吃掉，不会成为
+       * 浮层：portal 到 body。开面板的瞬间定位一次并**永久冻结**（位置和宽度在打开
+       * 期间都不再跟随触发器/内容变化）——换模型、提交 busy 都不会让已打开的面板
+       * 挪动一像素；用户外点或 Escape 关闭。Escape 在这里被吃掉，不会成为
        * 「Esc Esc 停止」序列的第一击。
        */
-      function Popover({ open, anchorRef, onClose, anchorName, label, wide, children }) {
+      function Popover({ open, anchorRef, onClose, label, wide, children }) {
         const panelRef = useRef(null);
-        // 开面板后实测一次：面板中心没对准胶囊中心（>8px，比如页面残留旧样式表、引擎
-        // 对 anchor() 的实现有差异）就整体切到 JS 定位，宁可多一层兜底也不歪着显示。
-        const [forceJs, setForceJs] = useState(false);
-        // 打开期间冻结面板宽度：内容变化（选中态、列表刷新）不再改变盒子宽度，
-        // translate:-50% 居中锚定就不会带着面板左右跳（用户看到的「震」）。
+        // 打开期间冻结面板宽度：内容变化不再改变盒子宽度。
         const [pinnedWidth, setPinnedWidth] = useState(null);
         useLayoutEffect(() => {
           if (!open) {
@@ -1026,22 +986,7 @@
           });
           return () => cancelAnimationFrame(raf);
         }, [open]);
-        const fallback = fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled: !CSS_ANCHOR || forceJs });
-        const clampShift = usePopoverClamp({ open, anchorRef, panelRef, enabled: CSS_ANCHOR && !forceJs });
-        useLayoutEffect(() => {
-          if (!open || !CSS_ANCHOR) return undefined;
-          const anchor = anchorRef.current?.getBoundingClientRect();
-          const panel = panelRef.current;
-          if (!anchor || !panel) return undefined;
-          const panelRect = panel.getBoundingClientRect();
-          const panelCenter = panelRect.left + panelRect.width / 2;
-          const anchorCenter = anchor.left + anchor.width / 2;
-          if (Math.abs(panelCenter - anchorCenter) > 8) setForceJs(true);
-          return undefined;
-        }, [open, anchorRef]);
-        useEffect(() => {
-          if (!open) setForceJs(false);
-        }, [open]);
+        const position = fallbackAnchoredPosition({ open, anchorRef, panelRef, enabled: open, freeze: true });
         useEffect(() => {
           if (!open) return undefined;
           const onKey = (event) => {
@@ -1061,12 +1006,8 @@
           };
         }, [open, onClose, anchorRef]);
         if (!open) return null;
-        let style;
-        if (CSS_ANCHOR && !forceJs) {
-          style = { '--dsc-anchor': anchorName, translate: clampShift ? 'calc(-50% + ' + clampShift + 'px) 0' : undefined };
-        } else {
-          style = { ...(fallback || { visibility: 'hidden', left: 0, top: 0 }), translate: 'none' };
-        }
+        // 位置冻结：left/top 用开面板时算好的值，显式清掉 CSS 里的 bottom/translate/anchor。
+        const style = { ...(position || { visibility: 'hidden', left: 0, top: 0 }), bottom: 'auto', translate: 'none' };
         if (pinnedWidth !== null) style.width = pinnedWidth + 'px';
         return ReactDOM.createPortal(
           h('div', { ref: panelRef, className: cls('dsc-popover', wide && 'dsc-popover--wide'), role: 'dialog', 'aria-label': label, 'data-window-drag-exclude': '', style }, children),
