@@ -20,6 +20,8 @@
  * - 权限模式配色：在 `conversation.input.permission` 的同一选举格里包一层宿主自己的触发器，
  *   按 ZCode display.tsx 的规则给「完全权限」等着色（见 renderPermissionSeat）。
  * - 模型座位：接管 `conversation.input.model`，ZCode 双栏面板 + 思考强度滑杆（见 ModelSeat）。
+ * - 额度圆环：模型触发器左侧，5 小时窗口的已用百分比（环的几何借 ZCode 的 context 环）；悬停 / 聚焦 /
+ *   点击打开额度面板（5 小时 / 每周 / 工具）。只在当前模型走 GLM Coding Plan 路由时出现，其余 provider 零请求。
  *
  * 接入方式：ui-conversation 把内置 Todo dock 注册在 list slot
  * `conversation.input.dock`、id 为 `todo`。list slot 按 priority 升序排列、
@@ -28,7 +30,11 @@
  * 渲染出错由条目级错误边界接住并显示最简兜底胶囊（8 秒自动重试），
  * 兜底本身再崩才会 abdicate、由内置 Todo dock 回位。
  *
- * 数据全部来自现成的标准来源，不新增任何 RPC：
+ * - 额度圆环的数据来自 Host 半边（index.js）注册的经鉴权路由 `GET /api/dsh-pulse/quota`：API key 由
+ *   Host 按引用名解析、只用于上游请求，不出 Host 进程；这条路由不在时（Host 半边还没随重启加载）
+ *   退回同形的 `/api/glm-quota`（dsh-glm-quota-dock 注册的）。这是本插件唯一一条自有的 HTTP 路由。
+ *
+ * 其余数据全部来自现成的标准来源，不新增任何 RPC：
  * - `useProjection("todos")`                      待办列表（tool-todo 投影）
  * - `useSessions(s => s.projectionsBySession)`    各会话的 `subagentCatalog` 投影（持久、无上限）
  * - `useSessions(s => s.byId)`                    子会话摘要（标题、耗时、完成状态）
@@ -89,6 +95,7 @@
       'agent.openFor': '打开子智能体会话：{name}',
       'agent.stop': '停止',
       'agent.stopFailed': '停止失败',
+      'agent.openFailed': '无法打开子会话',
       'mode.one-shot': '一次性',
       'mode.continuable': '可续接',
       'mode.external': '外部执行',
@@ -96,7 +103,18 @@
       'directory.subagent': '子智能体目录',
       'directory.workflow': '工作流目录',
       'directory.commands': '命令目录',
-      'directory.more': '更早的 {count} 条未列出',
+      'quota.title': 'GLM 额度',
+      'quota.aria': 'GLM 额度：5 小时窗口已用 {pct}%',
+      'quota.ariaPlain': 'GLM 额度',
+      'quota.updatedAt': '更新于 {time}',
+      'quota.staleSince': '数据可能过期 · 缓存于 {time}',
+      'quota.refresh': '刷新',
+      'quota.window.fiveHour': '5 小时',
+      'quota.window.weekly': '每周',
+      'quota.window.tool': '工具（月）',
+      'quota.resetsAt': '{time} 重置',
+      'quota.openUsage': '打开官方用量页',
+      'quota.failed': '额度查询失败：{message}',
       'directory.back': '返回',
       'directory.loading': '正在加载…',
       'directory.empty': '这里还没有子智能体',
@@ -176,6 +194,7 @@
       'agent.openFor': 'Open subagent session: {name}',
       'agent.stop': 'Stop',
       'agent.stopFailed': 'Stop failed',
+      'agent.openFailed': 'Could not open the subagent session',
       'mode.one-shot': 'one-shot',
       'mode.continuable': 'continuable',
       'mode.external': 'external',
@@ -183,7 +202,18 @@
       'directory.subagent': 'Subagent directory',
       'directory.workflow': 'Workflow directory',
       'directory.commands': 'Command directory',
-      'directory.more': '{count} earlier entries not shown',
+      'quota.title': 'GLM quota',
+      'quota.aria': 'GLM quota: {pct}% of the 5-hour window used',
+      'quota.ariaPlain': 'GLM quota',
+      'quota.updatedAt': 'Updated {time}',
+      'quota.staleSince': 'May be out of date · cached {time}',
+      'quota.refresh': 'Refresh',
+      'quota.window.fiveHour': '5 hours',
+      'quota.window.weekly': 'Weekly',
+      'quota.window.tool': 'Tools (monthly)',
+      'quota.resetsAt': 'Resets {time}',
+      'quota.openUsage': 'Open the usage page',
+      'quota.failed': 'Quota lookup failed: {message}',
       'directory.back': 'Back',
       'directory.loading': 'Loading…',
       'directory.empty': 'No subagents yet',
@@ -299,15 +329,21 @@
     // 等待中（还没跑过）的脸压暗一点，和正在跑的区分开。
     '.dsc-face[data-state=idle]{opacity:.82}',
     '@media (prefers-reduced-motion:reduce){.dsc-face [data-eye-expression=dots] circle,.dsc-face-body,.dsc-face-lids,.dsc-face-closed,.dsc-face-eyes{animation:none;transition:none}}',
-    // ---- 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition），left/top 走内联样式 ----
+    // ---- 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition），left / top / width 由它直接写进 style ----
     '.dsc-popover{z-index:1100;box-sizing:border-box;position:fixed;width:fit-content;min-width:min(280px,100vw - 24px);max-width:min(340px,100vw - 24px);max-height:min(60dvh,calc(100dvh - 128px));overflow:hidden auto;padding:6px;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);box-shadow:var(--dsw-elevation-prominent);color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;cursor:default;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}',
     // 面板打开时接手焦点（键盘可达），它自己不画焦点环——焦点环留给面板里的条目。
     '.dsc-popover:focus{outline:none}',
     '.dsc-head{display:flex;align-items:center;gap:6px;min-height:32px;padding:2px 4px 6px 2px;font-weight:500;color:var(--dsw-alias-label-primary)}',
-    '.dsc-back{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
-    '@media(hover:hover){.dsc-back:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}',
+    '.dsc-back,.dsc-quota-refresh{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;background:none;color:var(--dsw-alias-label-tertiary);cursor:pointer}',
+    '@media(hover:hover){.dsc-back:hover,.dsc-quota-refresh:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}',
+    '.dsc-quota-refresh[aria-disabled=true]{cursor:default}',
     // ---- 列表与行 ----
     '.dsc-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:1px}',
+    // 目录视图的列表区限高到正好放下 7 行：行高 47px（标题 20 + 间距 1 + 副行 16 + 上下 padding 10）× 7 + 行间距 1px × 6 = 335px。
+    // 超出在列表内滚动，标题行留在原位（否则整块浮层一起滚，标题会被滚走）。
+    // 行必须 flex:none：列表是纵向 flex 容器，限高之后默认的 flex-shrink 会把每一行压扁去适应容器，而不是溢出滚动。
+    '.dsc-scroll{max-height:335px;overflow:hidden auto;overscroll-behavior:contain}',
+    '.dsc-scroll>*{flex:none}',
     '.dsc-item{box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:32px;margin:0;padding:5px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:inherit;font:inherit;text-align:left}',
     '.dsc-item--clickable{position:relative;cursor:pointer}',
     '@media(hover:hover){.dsc-item--clickable:hover{background:var(--dsw-alias-interactive-bg-hover);--dsc-face-ring:var(--dsw-alias-interactive-bg-hover)}}',
@@ -384,9 +420,11 @@
     '.dsc-modelpop-main{flex:0 1 auto;width:max-content;max-width:100%;min-width:0;max-height:min(280px,38dvh);overflow:hidden auto;display:flex;flex-direction:column;gap:1px}',
     '.dsc-modelpop-main .dsc-mrow{width:auto}',
     '.dsc-mrow{box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
-    '@media(hover:hover){.dsc-mrow:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
+    '@media(hover:hover){.dsc-mrow:hover:not([aria-disabled=true]){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
     '.dsc-mrow[aria-checked=true],.dsc-mrow[aria-selected=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}',
-    '.dsc-mrow[disabled]{opacity:.55;cursor:default}',
+    // 提交期间行用 aria-disabled 而不是原生 disabled：不变灰（整列闪一下就是「震」的来源之一）、焦点不丢；
+    // 防重复提交靠点击守卫，进行中的那一行用行内 spinner 作反馈（ZCode 同样只用 aria-disabled / inert）。
+    '.dsc-mrow[aria-disabled=true]{cursor:default}',
     '.dsc-mrow-copy{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden}',
     '.dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     '.dsc-mrow-check{flex:none;display:inline-flex;width:16px;height:16px;align-items:center;justify-content:center;color:var(--dsw-alias-state-success-primary)}',
@@ -406,13 +444,71 @@
     '.dsc-effort-pill[disabled]{opacity:.55;cursor:default}',
     '.dsc-modelpop-note{padding:6px 8px;color:var(--dsw-alias-label-tertiary);font-size:12px}',
     '.dsc-modelpop-error{flex:none;margin-top:4px;padding:5px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}',
-    '.dsc-modelseat-effort{color:var(--dsw-alias-label-tertiary);font-size:12px}',
+    // 触发器里的档位名占固定宽度：所有档位名叠在同一个网格格子里（其余的不可见），宽度 = 最宽的那个档位名。
+    // 宿主把触发器钉在发送按钮左边（贴右）：宽度一变，盒子的左沿就动，模型名和档位名会一起横跳几像素——
+    // 定宽之后换档位时触发器一个像素都不动。
+    // 富余的宽度落在档位名左侧：「档位名 ⌄」始终紧挨着，看起来是一组。
+    '.dsc-modelseat-effort{flex:none;display:inline-grid;justify-items:end;color:var(--dsw-alias-label-tertiary);font-size:12px}',
+    '.dsc-modelseat-effort>span{grid-area:1/1}',
+    '.dsc-modelseat-effort-ghost{visibility:hidden}',
+    // 座位根节点是横排：[额度圆环] [触发器]（浮层 portal 到 body，不占位）。根节点可收缩，长模型名在触发器里省略。
+    '.dsc-modelseat{display:flex;align-items:center;gap:2px;min-width:0;max-width:100%}',
     // 裸文本模型触发器：无边框无底色无图标，只有「模型名 档位 ⌄」，悬停微底色。
-    '.dsc-modeltrigger{box-sizing:border-box;display:flex;align-items:center;gap:6px;max-width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
+    '.dsc-modeltrigger{box-sizing:border-box;display:flex;flex:0 1 auto;align-items:center;gap:6px;min-width:0;max-width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
     '.dsc-modeltrigger[disabled]{opacity:.55;cursor:default}',
     '@media(hover:hover){.dsc-modeltrigger:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}}',
     '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
     '.dsc-modeltrigger .dsc-mrow-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    // 触发器尾部的字形槽：定宽 16px，chevron ↔ 提交中的 spinner 互换不改变触发器宽度（不依赖宿主对 svg 的全局样式）。
+    '.dsc-trigger-glyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}',
+    // ---- GLM Coding Plan 额度圆环（模型触发器左侧）：固定的 ghost 按钮，盒子的宽高不随数字 / 状态变 ----
+    // 环的几何借 ZCode 的 context 环（ai-elements/context.tsx）：viewBox 24、r 10、stroke 4、轨道 opacity .25、
+    // 弧 opacity .7、圆头端点、从 12 点方向起画（rotate −90°）；这里缩到 18px，弧长 = 已用比例。
+    // 色彩阈值为本插件自定：<60 绿、60–85 黄、≥85 红，取 DSH 的 state token。
+    // 数字槽是 inline-grid：占位文本「100%」与实际数字叠在同一格 → 槽宽恒等于最宽的「100%」。
+    // 个位数 / 两位数 / 三位数 / 加载中（无数字）/ 出错（感叹号）之间，盒子宽度一个像素都不动。
+    // 宿主 composer 底行是尺寸容器（InputBar.module.css 的 .row{container-type:inline-size}）：行宽 ≤ 420px 时只留环。
+    '.dsc-quota{flex:none;display:inline-flex;align-items:center;gap:4px;height:28px;box-sizing:border-box;margin:0;padding:0 5px 0 4px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}',
+    '@media(hover:hover){.dsc-quota:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
+    '.dsc-quota[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover)}',
+    '.dsc-quota[data-tone=ok]{color:var(--dsw-alias-state-success-primary)}',
+    '.dsc-quota[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}',
+    '.dsc-quota[data-tone=error]{color:var(--dsw-alias-state-error-primary)}',
+    '.dsc-quota-ring{display:block;flex:none;width:18px;height:18px}',
+    // 没有快照（首次加载 / 出错）时环变暗；数字 / 感叹号不跟着暗。
+    '.dsc-quota[data-dim=true] .dsc-quota-ring{opacity:.45}',
+    '.dsc-quota-arc{transition:stroke-dashoffset 300ms ease}',
+    '.dsc-quota-num{display:inline-grid;justify-items:start;min-width:0;color:var(--dsw-alias-label-secondary)}',
+    '.dsc-quota-num>span{grid-area:1/1}',
+    '.dsc-quota-num-ghost{visibility:hidden}',
+    // 数字平时中性色，到了黄 / 红档才跟着环变色。
+    '.dsc-quota[data-tone=warn] .dsc-quota-num,.dsc-quota[data-tone=error] .dsc-quota-num{color:inherit}',
+    '.dsc-quota[data-state=error] .dsc-quota-num{color:var(--dsw-alias-state-error-primary)}',
+    '@container (max-width:420px){.dsc-quota-num{display:none}}',
+    // ---- 额度面板：标题行（标题 · 套餐档位 · 刷新）/ 状态行 / 每个存在的窗口一行 / 底部「打开官方用量页」 ----
+    '.dsc-quota-pop{box-sizing:border-box;display:flex;flex-direction:column;width:264px;padding:2px}',
+    '.dsc-quota-head{display:flex;align-items:center;gap:6px;min-height:28px}',
+    '.dsc-quota-head .dsc-title{flex:1;min-width:0}',
+    '.dsc-quota-refresh[data-busy=true] svg{animation:dsc-rotate .9s linear infinite}',
+    '.dsc-quota-status{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}',
+    '.dsc-quota-status[data-stale=true]{color:var(--dsw-alias-state-warn-primary)}',
+    '.dsc-quota-error{font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--dsw-alias-state-error-primary)}',
+    '.dsc-quota-row{display:flex;flex-direction:column;gap:3px;margin-top:8px}',
+    '.dsc-quota-rowhead{display:flex;align-items:baseline;gap:8px;min-width:0}',
+    '.dsc-quota-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary)}',
+    '.dsc-quota-value{flex:none;font-size:18px;line-height:22px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}',
+    '.dsc-quota-value[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}',
+    '.dsc-quota-value[data-tone=error]{color:var(--dsw-alias-state-error-primary)}',
+    '.dsc-quota-bar{height:4px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);overflow:hidden}',
+    '.dsc-quota-fill{height:100%;border-radius:inherit;background:var(--dsw-alias-state-success-primary);transition:width 300ms ease}',
+    '.dsc-quota-fill[data-tone=warn]{background:var(--dsw-alias-state-warn-primary)}',
+    '.dsc-quota-fill[data-tone=error]{background:var(--dsw-alias-state-error-primary)}',
+    '.dsc-quota-reset{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}',
+    '.dsc-quota-foot{margin-top:8px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}',
+    '.dsc-quota-link{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-height:26px;margin:0;padding:3px 6px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;text-align:left;text-decoration:none;white-space:nowrap;cursor:pointer}',
+    '@media(hover:hover){.dsc-quota-link:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
+    '.dsc-quota-link svg{flex:none;display:block}',
+    '@media (prefers-reduced-motion:reduce){.dsc-quota-arc,.dsc-quota-fill{transition:none}.dsc-quota-refresh[data-busy=true] svg{animation:none}}',
     // ---- 切换模型 Toast（ZCode model-switch-toast：顶部居中，文案「已从 X 切换至 Y」）----
     '.dsc-switchtoast{position:fixed;top:14px;left:50%;translate:-50% 0;z-index:1400;box-sizing:border-box;max-width:min(90vw,560px);padding:8px 18px;border-radius:999px;background:var(--dsw-specific-menu,#1f2937);color:var(--dsw-alias-label-primary,#f3f4f6);font-size:13px;line-height:20px;box-shadow:0 6px 24px rgba(0,0,0,.25);border:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.3));animation:dsc-toast-in 220ms cubic-bezier(.4,0,.2,1)}',
     '@keyframes dsc-toast-in{from{opacity:0;margin-top:-10px}to{opacity:1;margin-top:0}}',
@@ -461,11 +557,14 @@
     '.dsc-slider-visual{position:absolute;inset:0;border-radius:inherit;pointer-events:none}',
     '.dsc-slider-track{position:absolute;left:0;right:0;top:7px;height:14px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.18));box-shadow:inset 0 0 0 0.5px var(--dsw-alias-border-l1,rgba(127,127,127,.25));overflow:hidden}',
     '.dsc-slider-fill{position:absolute;left:0;top:0;bottom:0;border-radius:inherit;background:#22c55e;transition:width 120ms ease-out}',
+    // GLM FlashX / Highspeed（ZCode data-highspeed）：填充条在所有档位都是 blue-500，不会在渐变退场后回到绿色。
+    '.dsc-slider-fill[data-highspeed=true]{background:#3b82f6}',
     // 纯色→渐变不能直接插值：常驻渐变层只在最高档淡入（沿 oklch 较短色相路径经青色）。
     // 颜色照抄 ZCode：blue-500 → success（不用 DSH 主题变量——它的 brand 是深色，会发黑）。
     '.dsc-slider-fill::before{content:"";position:absolute;inset:0;border-radius:inherit;opacity:0;transition:opacity 200ms ease-out;background:linear-gradient(270deg in oklch shorter hue,#3b82f6 0%,#22c55e 100%)}',
-    // GLM FlashX / Highspeed 专用：蓝→紫（oklab 直接插值，避免绿色起点发青）。
-    '.dsc-slider-fill[data-highspeed=true]::before{background:linear-gradient(90deg in oklab,var(--dsw-alias-brand-primary,#3b82f6) 0%,#a855f7 100%)}',
+    // 高速档专用：blue-500 → purple-500（oklab 直接插值，避免绿色起点发青）。起点同样是字面值 blue-500，
+    // 不能用 --dsw-alias-brand-primary 代替：DSH 的 brand 是深色，渐变会发黑。
+    '.dsc-slider-fill[data-highspeed=true]::before{background:linear-gradient(90deg in oklab,#3b82f6 0%,#a855f7 100%)}',
     '.dsc-slider-fill[data-max=true]::before{opacity:1}',
     // 气泡：外层满宽做位移动画（104%→-4% 是相对满宽，不是气泡自身宽），内层才是白色圆点；
     // 只有最高档且可用时才渲染（ZCode 同款）。
@@ -489,7 +588,9 @@
     '.dsc-teamrow-label{flex:1;min-width:0;font-size:12px;color:var(--dsw-alias-label-secondary)}',
     '.dsc-switch{flex:none;position:relative;display:inline-flex;align-items:center;width:36px;height:20px;padding:0;border:0;border-radius:999px;background:var(--dsw-alias-border-l2,rgba(127,127,127,.35));cursor:pointer;transition:background .15s ease}',
     '.dsc-switch[aria-checked=true]{background:var(--dsw-alias-brand-primary)}',
-    '.dsc-switch:disabled{opacity:.5;cursor:default}',
+    // 提交模型期间不再变灰（只有自身的切换在途时才减淡）；不可点用 aria-disabled 表达，焦点不丢。
+    '.dsc-switch[aria-disabled=true]{cursor:default}',
+    '.dsc-switch[data-pending=true]{opacity:.5}',
     '.dsc-switch-knob{position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .15s ease}',
     '.dsc-switch[aria-checked=true] .dsc-switch-knob{transform:translateX(16px)}',
     '.dsc-switch:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
@@ -497,6 +598,7 @@
     '.dsc-cmd-glyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary);font:600 9px/16px ui-monospace,SFMono-Regular,Consolas,monospace;text-align:center}',
     // ---- 焦点 ----
     '.dsc-capsule:focus-visible,.dsc-item-hit:focus-visible,.dsc-item--clickable:focus-visible,.dsc-back:focus-visible,.dsc-stop:focus-visible,.dsc-chevron:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
+    '.dsc-quota:focus-visible,.dsc-quota-refresh:focus-visible,.dsc-quota-link:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
   ].join('');
 
   window.__ModuleLoader__.load({
@@ -1181,40 +1283,73 @@
 
       /**
        * 浮层定位：面板水平居中在触发器上方，底边离触发器 8px，约束在视口内。
-       * `freeze`（面板打开期间恒为 true）冻结的是**水平位置**——触发器文字长短、提交 busy、
-       * 内容增删都不会让已打开的面板左右挪动（用户反馈的「震」由此而来）；
-       * 垂直位置始终跟随：内容变高（切到目录视图、展开分支）时底边仍贴着触发器，
-       * 不会往下盖住胶囊和输入框。
+       * 位置直接写进面板的 style，不经 React 状态——内容变高、触发器移动的那一帧就位。经状态再渲染会
+       * 晚一帧：那一帧先按旧 top 画出新高度，底边脱开触发器再跳回（逐帧采样能采到，用户看到的就是「震一下」）。
+       * 水平方向（`freeze`，面板打开期间恒为 true）钉住不动，只有锚点真正平移才跟着走。
+       *   锚点自己变宽变窄不算平移：取 `align` 指定的那条稳定参考边的位移——
+       *   'center' 居中的胶囊（文字变长时两边对称外扩，中点不动）；
+       *   'right'  贴右的模型触发器（宿主把它钉在发送按钮左边，文字变长只向左长，右沿不动）。
+       *   于是换模型、提交 busy 都不会让已打开的面板左右挪动，窗口缩放把 composer 挪走时它又跟得上。
+       *   窗口变窄时仍夹回视口内。垂直方向始终跟随：内容变高（切到目录视图、展开分支）时底边仍贴着触发器，
+       *   不会往下盖住胶囊和输入框。面板宽度在首次落位时钉住，内容增删不再改变盒子宽度。
        */
-      function useAnchoredPosition({ open, anchorRef, panelRef, enabled, freeze }) {
-        const [position, setPosition] = useState(null);
+      function useAnchoredPosition({ open, anchorRef, panelRef, enabled, freeze, align }) {
+        // 首次落位完成前面板是 visibility:hidden（位置未知时不能画，聚焦也无效）。
+        const [placed, setPlaced] = useState(false);
         useLayoutEffect(() => {
           if (!open || !enabled) {
-            setPosition(null);
+            setPlaced(false);
             return undefined;
           }
           let frozenLeft = null;
+          let previous = null;
+          let pinnedWidth = null;
+          let lastLeft = null;
+          let lastTop = null;
+          let settled = false;
           const place = () => {
             const anchor = anchorRef.current?.getBoundingClientRect();
             const panel = panelRef.current;
             if (!anchor || !panel) return;
+            const box = panel.getBoundingClientRect();
+            // 首次落位钉住 fit-content 的自然宽度；窗口比面板窄时由 max-width 收窄，所以这里读实际宽度。
+            if (pinnedWidth === null) {
+              pinnedWidth = box.width;
+              panel.style.width = pinnedWidth + 'px';
+            }
             const margin = 12;
-            const width = panel.offsetWidth;
-            const limit = window.innerWidth - margin - width;
-            const idealLeft = anchor.left + anchor.width / 2 - width / 2;
-            const clamped = Math.max(margin, Math.min(idealLeft, limit));
+            const limit = window.innerWidth - margin - box.width;
+            if (!freeze || frozenLeft === null) {
+              frozenLeft = anchor.left + anchor.width / 2 - box.width / 2;
+            } else if (previous) {
+              // 只跟平移：参考边在相邻两帧之间的位移。
+              if (align === 'right') frozenLeft += anchor.right - previous.right;
+              else if (align === 'left') frozenLeft += anchor.left - previous.left;
+              else frozenLeft += (anchor.left - previous.left + anchor.right - previous.right) / 2;
+            }
+            previous = anchor;
             // 冻结的是「当时算好的位置」；窗口变窄时仍要夹回视口内，不能停在视口外面。
-            const left = freeze && frozenLeft !== null ? Math.max(margin, Math.min(frozenLeft, limit)) : clamped;
-            frozenLeft = left;
-            const top = Math.max(margin, anchor.top - 8 - panel.offsetHeight);
-            setPosition((current) => (current && current.left === left && current.top === top ? current : { left, top }));
+            const left = Math.max(margin, Math.min(frozenLeft, limit));
+            const top = Math.max(margin, anchor.top - 8 - box.height);
+            if (left !== lastLeft) {
+              panel.style.left = left + 'px';
+              lastLeft = left;
+            }
+            if (top !== lastTop) {
+              panel.style.top = top + 'px';
+              lastTop = top;
+            }
+            if (!settled) {
+              settled = true;
+              setPlaced(true);
+            }
           };
           place();
           // 内容增删改面板高度：ResizeObserver 在绘制前就重新落位，不闪。
           const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
           if (observer && panelRef.current) observer.observe(panelRef.current);
-          // 触发器平移（胶囊的位移动画、输入区上方行数增减）不改变它的尺寸，ResizeObserver
-          // 不会响应对位变化——打开期间每帧对一次位；位置没变就不会触发渲染。
+          // 触发器平移（胶囊的位移动画、输入区上方行数增减、窗口缩放）不改变它的尺寸，ResizeObserver
+          // 不会响应对位变化——打开期间每帧对一次位；数值没变就不写 DOM。
           let frame = requestAnimationFrame(function track() {
             place();
             frame = requestAnimationFrame(track);
@@ -1223,8 +1358,8 @@
             cancelAnimationFrame(frame);
             if (observer) observer.disconnect();
           };
-        }, [open, enabled, anchorRef, panelRef, freeze]);
-        return position;
+        }, [open, enabled, anchorRef, panelRef, freeze, align]);
+        return placed;
       }
 
       // ------------------------------------------------------------------
@@ -1287,7 +1422,20 @@
         stop() {
           return svg({ width: 12, height: 12 }, [h('rect', { key: 'r', x: 3, y: 3, width: 10, height: 10, rx: 2.5, fill: 'currentColor' })]);
         },
+        /** 刷新（额度面板）：缺口在右上，箭头指向缺口。 */
+        refresh() {
+          return svg({ ...STROKE }, [
+            h('path', { key: 'a', d: 'M14 8a6 6 0 1 1-6-6c1.68 0 3.29.67 4.49 1.83L14 5.33' }),
+            h('path', { key: 'b', d: 'M14 2v3.33h-3.33' }),
+          ]);
+        },
       };
+
+      /** 外链角标（额度面板的「打开官方用量页」）。 */
+      const EXTLINK_ICON = h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, 'aria-hidden': true, focusable: false, ...STROKE }, [
+        h('path', { key: 'a', d: 'M6.8 3.5H4.4a1.9 1.9 0 0 0-1.9 1.9v6.2a1.9 1.9 0 0 0 1.9 1.9h6.2a1.9 1.9 0 0 0 1.9-1.9V9.2' }),
+        h('path', { key: 'b', d: 'M9.4 2.5h4.1v4.1M13.2 2.8 7.6 8.4' }),
+      ]);
 
       function todoGlyph(status) {
         if (status === 'completed') {
@@ -1593,26 +1741,16 @@
       // ------------------------------------------------------------------
 
       /**
-       * 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition）。打开期间冻结面板宽度与
-       * 水平位置——换模型、提交 busy 都不会让已打开的面板左右挪动；内容变高时底边仍贴着
-       * 触发器。用户外点或 Escape 关闭。Escape 在这里被吃掉，不会成为「Esc Esc 停止」序列的第一击。
+       * 浮层：portal 到 body，JS 实测定位（见 useAnchoredPosition）。打开期间面板钉住宽度与水平位置，
+       * 换模型、提交 busy 都不会让已打开的面板挪动；内容变高时底边仍贴着触发器。
+       * `align` 是触发器在布局里不动的参考边（居中的胶囊省略 = 'center'；贴右的模型触发器传 'right'）。
+       * 用户外点或 Escape 关闭。Escape 在这里被吃掉，不会成为「Esc Esc 停止」序列的第一击。
+       * `focusPanel` 传 false 时完全不碰焦点（打开不移进去、关闭也不还给触发器）：给悬停 / 聚焦打开的
+       * 面板用（额度圆环），那种打开方式不该抢走用户当前的焦点。
        */
-      function Popover({ open, anchorRef, onClose, label, wide, children }) {
+      function Popover({ open, anchorRef, onClose, label, wide, align, focusPanel, children }) {
         const panelRef = useRef(null);
-        // 打开期间冻结面板宽度：内容变化不再改变盒子宽度。
-        const [pinnedWidth, setPinnedWidth] = useState(null);
-        useLayoutEffect(() => {
-          if (!open) {
-            setPinnedWidth(null);
-            return undefined;
-          }
-          const raf = requestAnimationFrame(() => {
-            const panel = panelRef.current;
-            if (panel && panel.offsetWidth > 0) setPinnedWidth(panel.offsetWidth);
-          });
-          return () => cancelAnimationFrame(raf);
-        }, [open]);
-        const position = useAnchoredPosition({ open, anchorRef, panelRef, enabled: open, freeze: true });
+        const placed = useAnchoredPosition({ open, anchorRef, panelRef, enabled: open, freeze: true, align });
         useEffect(() => {
           if (!open) return undefined;
           const onKey = (event) => {
@@ -1639,29 +1777,29 @@
             focusMoved.current = false;
             return undefined;
           }
+          if (focusPanel === false) return undefined;
           const opener = anchorRef.current;
           const panel = panelRef.current;
-          if (position && !focusMoved.current && panel && opener && opener.contains(document.activeElement)) {
+          if (placed && !focusMoved.current && panel && opener && opener.contains(document.activeElement)) {
             focusMoved.current = true;
             panel.focus();
           }
           return undefined;
-        }, [open, position, anchorRef]);
-        // ② 关闭时只要焦点还在面板里（或落回 body），还给触发器。只跟随 open，不跟随 position——
-        //    否则位置每次重算都会把焦点从面板里的条目上抢走。
+        }, [open, placed, anchorRef, focusPanel]);
+        // ② 关闭时只要焦点还在面板里（或落回 body），还给触发器。只跟随 open，不跟随 placed——
+        //    否则落位状态一变就会把焦点从面板里的条目上抢走。
         useEffect(() => {
-          if (!open) return undefined;
+          if (!open || focusPanel === false) return undefined;
           const opener = anchorRef.current;
           return () => {
             const active = document.activeElement;
             if (opener && typeof opener.focus === 'function' && (!active || active === document.body || panelRef.current?.contains(active))) opener.focus();
           };
-        }, [open, anchorRef]);
+        }, [open, anchorRef, focusPanel]);
         if (!open) return null;
-        const style = position || { visibility: 'hidden', left: 0, top: 0 };
-        if (pinnedWidth !== null) style.width = pinnedWidth + 'px';
+        // left / top / width 只由 useAnchoredPosition 写（不经 React），React 这边只管首次落位前的隐藏。
         return ReactDOM.createPortal(
-          h('div', { ref: panelRef, className: cls('dsc-popover', wide && 'dsc-popover--wide'), role: 'dialog', 'aria-label': label, tabIndex: -1, 'data-window-drag-exclude': '', style }, children),
+          h('div', { ref: panelRef, className: cls('dsc-popover', wide && 'dsc-popover--wide'), role: 'dialog', 'aria-label': label, tabIndex: -1, 'data-window-drag-exclude': '', style: { visibility: placed ? 'visible' : 'hidden' } }, children),
           document.body,
         );
       }
@@ -1885,6 +2023,482 @@
       }
 
       // ------------------------------------------------------------------
+      // GLM Coding Plan 额度：数据层（useQuota）+ 模型触发器左侧的圆环（QuotaRing）+ 悬浮面板（QuotaPanel）
+      // ------------------------------------------------------------------
+
+      /**
+       * 两条路由的 payload 同形（Host 半边见 index.js）：先打 `/api/dsh-pulse/quota`，
+       * 404 / 非 JSON / 未配置时退到第三方插件 dsh-glm-quota-dock 的 `/api/glm-quota`；两条都不在才算没有可用路由。
+       */
+      const QUOTA_ROUTES = ['/api/dsh-pulse/quota', '/api/glm-quota'];
+      /** 官方用量页：与 dsh-glm-quota-dock 的入口同一地址、同一打开方式（新标签页 + noopener）。 */
+      const QUOTA_USAGE_URL = 'https://bigmodel.cn/coding-plan/personal/usage';
+      /** 刷新节奏：页面可见且活跃时 60 秒一轮；5 分钟没有操作算闲置，降到 5 分钟一轮；页面隐藏即停。 */
+      const QUOTA_ACTIVE_MS = 60_000;
+      const QUOTA_IDLE_MS = 5 * 60_000;
+      const QUOTA_IDLE_POLL_MS = 5 * 60_000;
+      /** 连续失败后的退避：30s → 60s → 120s → 300s（之后维持 300s），成功即清零。 */
+      const QUOTA_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
+      const QUOTA_INITIAL = { snap: null, error: null, absent: null, loading: false };
+      /** ZCode context 环的几何（ai-elements/context.tsx）：viewBox 24、r 10、stroke 4，圆心在 12,12；这里缩到 18px。 */
+      const QUOTA_RING = { size: 18, center: 12, radius: 10, stroke: 4 };
+      const QUOTA_RING_LENGTH = 2 * Math.PI * QUOTA_RING.radius;
+      /** 悬停多久算「想看」（150ms，掠过工具栏不弹）；移开后留多久给指针挪进面板（200ms）。 */
+      const QUOTA_HOVER_OPEN_MS = 150;
+      const QUOTA_HOVER_CLOSE_MS = 200;
+
+      /** 已用比例的色彩阈值（本插件自定，不是 ZCode 的）：<60 绿、60–85 黄、≥85 红。 */
+      function quotaTone(used) {
+        return used >= 85 ? 'error' : used >= 60 ? 'warn' : 'ok';
+      }
+
+      const quotaLimitType = (limit) => (limit && typeof limit === 'object' ? String(limit.type || '').toUpperCase() : '');
+      const isQuotaTokenWindow = (type) => type === 'TOKENS_LIMIT' || type === 'CREDIT_LIMIT';
+      /** 5 小时窗口：(TOKENS_LIMIT | CREDIT_LIMIT) + unit 3（小时）+ number 5。 */
+      function isFiveHourLimit(limit) {
+        return isQuotaTokenWindow(quotaLimitType(limit)) && Number(limit.unit) === 3 && Number(limit.number) === 5;
+      }
+      /** 每周：同类型 + unit 6。 */
+      function isWeeklyLimit(limit) {
+        return isQuotaTokenWindow(quotaLimitType(limit)) && Number(limit.unit) === 6;
+      }
+      /** 工具（月）：TIME_LIMIT + unit 5（月）+ number 1。 */
+      function isToolLimit(limit) {
+        return quotaLimitType(limit) === 'TIME_LIMIT' && Number(limit.unit) === 5 && Number(limit.number) === 1;
+      }
+
+      /** percentage → 0–100 的整数（已用）；不是有限数字就是 null（面板显示 --）。 */
+      function toPercent(value) {
+        const number = Number(value);
+        if (!Number.isFinite(number)) return null;
+        return Math.max(0, Math.min(100, Math.round(number)));
+      }
+
+      /** nextResetTime → 毫秒 epoch；缺失 / 非法就是 null（不显示重置时间）。 */
+      function toEpoch(value) {
+        const number = Number(value);
+        return Number.isFinite(number) && number > 0 ? number : null;
+      }
+
+      /**
+       * 路由 payload → 归一化结构：
+       *   { kind: 'ok', fiveHour, weekly, tool, level, fetchedAt, stale, cached, lastError, resets }
+       * 每个窗口存在才非 null：{ usedPct, resetAt }。匹配规则照官方 quota/limit 响应（见上面三个 is*Limit）。
+       * 先判 stale 再判 cached：stale 一定来自缓存，但它的意思是「上游已经失败，这是旧数据」。
+       *
+       * resets 恒为 null、不渲染——给日后的「重置卡」留位。ZCode 的重置卡（ContextTrigger 的 loading
+       * 「正在重置」那一套）走的是 ZCode 自己的账号接口：要 ZCode 登录 JWT + 业务 JWT 两个凭据，
+       * 仅凭 Coding Plan 的 API key 调不了，所以这里不做。日后拿到了同等凭据，在这里填上每个窗口的
+       * 重置状态，QuotaPanel 里标了「重置卡放这里」的位置照「有才画」补上即可。
+       */
+      function parseQuota(payload) {
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { kind: 'noroute' };
+        if (payload.ok !== true) {
+          if (payload.configured === false) return { kind: 'unconfigured' };
+          return { kind: 'failed', error: typeof payload.error === 'string' && payload.error !== '' ? payload.error : 'unknown error' };
+        }
+        const quota = payload.quota && typeof payload.quota === 'object' ? payload.quota : {};
+        const limits = Array.isArray(quota.limits) ? quota.limits : EMPTY;
+        const find = (predicate) => limits.find((limit) => predicate(limit));
+        const windowOf = (limit) => (limit ? { usedPct: toPercent(limit.percentage), resetAt: toEpoch(limit.nextResetTime) } : null);
+        return {
+          kind: 'ok',
+          fiveHour: windowOf(find(isFiveHourLimit)),
+          weekly: windowOf(find(isWeeklyLimit)),
+          tool: windowOf(find(isToolLimit)),
+          level: typeof quota.level === 'string' && quota.level !== '' ? quota.level : null,
+          fetchedAt: Number.isFinite(payload.fetchedAt) ? payload.fetchedAt : Date.now(),
+          stale: payload.stale === true,
+          cached: payload.cached === true,
+          lastError: typeof payload.lastError === 'string' ? payload.lastError : null,
+          resets: null,
+        };
+      }
+
+      /**
+       * 打一条路由。404 / 2xx 非 JSON / 未配置 → { miss }，由 fetchQuota 换下一条；
+       * 网络错误 / 其它 HTTP 状态 / 上游失败 → { kind: 'failed' }，不再试第二条（同一条上游，再打一遍只是加压）。
+       */
+      async function fetchQuotaRoute(route, force) {
+        let response;
+        try {
+          response = await fetch(route + (force ? '?force=1' : ''), { headers: { accept: 'application/json' } });
+        } catch (error) {
+          return { kind: 'failed', error: String((error && error.message) || error) };
+        }
+        if (response.status === 404) return { miss: 'noroute' };
+        let payload;
+        let json = true;
+        try {
+          payload = await response.json();
+        } catch (error) {
+          json = false;
+        }
+        if (!json || !response.ok) {
+          return response.ok ? { miss: 'noroute' } : { kind: 'failed', error: 'HTTP ' + response.status };
+        }
+        const parsed = parseQuota(payload);
+        return parsed.kind === 'ok' || parsed.kind === 'failed' ? parsed : { miss: parsed.kind };
+      }
+
+      async function fetchQuota(force) {
+        let miss = 'noroute';
+        for (const route of QUOTA_ROUTES) {
+          const result = await fetchQuotaRoute(route, force);
+          if (result.miss === undefined) return result;
+          miss = result.miss;
+        }
+        return { kind: miss };
+      }
+
+      /**
+       * 额度数据。enabled 为 false 时既不请求也不更新（非 Coding Plan 的 provider 零请求）。
+       * 返回 { enabled, snap, error, absent, loading, refresh }：
+       *   snap    最近一次成功 payload 的归一化结构（stale 的也算，stale 标记在里面）
+       *   error   没有快照时的错误文本；有快照时失败只体现在 snap.stale / lastError（Host 回的是旧数据）
+       *   absent  'noroute'（两条路由都不在）/ 'unconfigured'（凭据未配置）/ null —— 这两种不画圆环
+       *   loading 有请求在途
+       *   refresh (force) → 立即请求；force 带 ?force=1 绕过 Host 缓存。在途时并入同一个请求。
+       */
+      function useQuota(enabled) {
+        const [view, setView] = useState(QUOTA_INITIAL);
+        const inflight = useRef(null);
+        const runRef = useRef(null);
+        useEffect(() => {
+          if (!enabled) {
+            // 切到别的 provider：停下、清在途标记，已有快照留着（切回来时先显示旧值再刷新）。
+            setView((current) => (current.loading ? { ...current, loading: false } : current));
+            return undefined;
+          }
+          let alive = true;
+          let timer = null;
+          let lastActivity = Date.now();
+          let failures = 0;
+          const visible = () => document.visibilityState === 'visible';
+          const clear = () => {
+            if (timer !== null) {
+              clearTimeout(timer);
+              timer = null;
+            }
+          };
+          const run = (force) => {
+            if (inflight.current !== null) return inflight.current;
+            setView((current) => ({ ...current, loading: true }));
+            const task = fetchQuota(force)
+              .then((result) => {
+                if (!alive) return;
+                if (result.kind === 'ok') {
+                  failures = 0;
+                  setView({ snap: result, error: null, absent: null, loading: false });
+                } else if (result.kind === 'failed') {
+                  failures += 1;
+                  setView((current) => ({ snap: current.snap, error: result.error, absent: null, loading: false }));
+                } else {
+                  failures = 0;
+                  setView({ snap: null, error: null, absent: result.kind, loading: false });
+                }
+              })
+              .catch((error) => {
+                if (!alive) return;
+                failures += 1;
+                setView((current) => ({ snap: current.snap, error: String((error && error.message) || error), absent: null, loading: false }));
+              })
+              .finally(() => {
+                inflight.current = null;
+              });
+            inflight.current = task;
+            return task;
+          };
+          const schedule = (delay) => {
+            clear();
+            timer = setTimeout(() => {
+              void tick();
+            }, delay);
+          };
+          // 一轮：可见才打；打完按「失败退避 > 活跃 60s > 闲置 5 分钟」排下一轮。
+          // 进来先 clear：从活动 / 可见事件进来时可能还挂着上一轮的定时器，不清掉就会多出一条并行的轮询链。
+          const tick = async () => {
+            clear();
+            if (!visible()) return;
+            await run(false);
+            if (!alive) return;
+            const idle = Date.now() - lastActivity >= QUOTA_IDLE_MS;
+            schedule(failures > 0 ? QUOTA_BACKOFF_MS[Math.min(failures, QUOTA_BACKOFF_MS.length) - 1] : idle ? QUOTA_IDLE_POLL_MS : QUOTA_ACTIVE_MS);
+          };
+          runRef.current = run;
+          // 闲置后第一次敲键盘 / 点鼠标 / 滚轮：立刻补一轮；页面重新可见也立刻补一轮，隐藏即停。
+          const markActivity = () => {
+            const wasIdle = Date.now() - lastActivity >= QUOTA_IDLE_MS;
+            lastActivity = Date.now();
+            if (wasIdle && visible()) void tick();
+          };
+          const onVisibility = () => {
+            if (visible()) void tick();
+            else clear();
+          };
+          document.addEventListener('keydown', markActivity, { passive: true });
+          document.addEventListener('pointerdown', markActivity, { passive: true });
+          document.addEventListener('wheel', markActivity, { passive: true });
+          document.addEventListener('visibilitychange', onVisibility);
+          if (visible()) void tick();
+          return () => {
+            alive = false;
+            clear();
+            runRef.current = null;
+            document.removeEventListener('keydown', markActivity);
+            document.removeEventListener('pointerdown', markActivity);
+            document.removeEventListener('wheel', markActivity);
+            document.removeEventListener('visibilitychange', onVisibility);
+          };
+        }, [enabled]);
+        const refresh = useCallback((force) => (runRef.current ? runRef.current(force === true) : Promise.resolve()), []);
+        return useMemo(() => ({ ...view, enabled, refresh }), [view, enabled, refresh]);
+      }
+
+      /** 圆环本体：轨道（opacity .25）+ 弧（opacity .7、圆头、dashoffset = 周长 × 未用比例）；已用为 0 时不画弧（圆头会留一个点）。 */
+      function quotaRingSvg(used) {
+        const { center, radius, stroke } = QUOTA_RING;
+        return h(
+          'svg',
+          { className: 'dsc-quota-ring', viewBox: '0 0 24 24', width: QUOTA_RING.size, height: QUOTA_RING.size, 'aria-hidden': true, focusable: false, 'data-used': used === null ? undefined : used },
+          h('circle', { key: 'track', cx: center, cy: center, r: radius, fill: 'none', stroke: 'currentColor', strokeWidth: stroke, opacity: 0.25 }),
+          used > 0
+            ? h('circle', {
+                key: 'arc',
+                className: 'dsc-quota-arc',
+                cx: center,
+                cy: center,
+                r: radius,
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: stroke,
+                opacity: 0.7,
+                strokeLinecap: 'round',
+                strokeDasharray: QUOTA_RING_LENGTH + ' ' + QUOTA_RING_LENGTH,
+                strokeDashoffset: QUOTA_RING_LENGTH * (1 - used / 100),
+                transform: 'rotate(-90 ' + center + ' ' + center + ')',
+              })
+            : null,
+        );
+      }
+
+      /** 面板里的一行：标签 | 大号已用百分比，细进度条，重置时间（5 小时给 HH:mm，周 / 工具给「M月D日」）。 */
+      function quotaRow({ id, label, usage, when, t }) {
+        const tone = usage.usedPct === null ? undefined : quotaTone(usage.usedPct);
+        return h(
+          'div',
+          { key: id, className: 'dsc-quota-row', 'data-window': id },
+          h(
+            'div',
+            { className: 'dsc-quota-rowhead' },
+            h('span', { className: 'dsc-quota-label' }, label),
+            h('span', { className: 'dsc-quota-value', 'data-tone': tone }, usage.usedPct === null ? '--' : usage.usedPct + '%'),
+          ),
+          h('div', { className: 'dsc-quota-bar' }, h('div', { className: 'dsc-quota-fill', 'data-tone': tone, style: { width: (usage.usedPct ?? 0) + '%' } })),
+          usage.resetAt === null ? null : h('div', { className: 'dsc-quota-reset' }, t('quota.resetsAt', { time: when(usage.resetAt) })),
+        );
+      }
+
+      /** 额度面板：标题行（标题 · 套餐档位 · 刷新）/ 状态行 / 每个存在的窗口一行 / 底部「打开官方用量页」。 */
+      function QuotaPanel({ quota, t, lang, onRefresh, onClose, onEnter, onLeave, onPin }) {
+        const locale = localeOf(lang);
+        // hourCycle h23：中午 12 点是 12:00 而不是 00:00，也不带 AM/PM。
+        const clock = (ms) => new Date(ms).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+        // 周期类窗口只给日期：中文「12月6日」，英文用短月份「Dec 6」（面板窄，不放全称）。
+        const day = (ms) => new Date(ms).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+        const snap = quota.snap;
+        const busy = quota.loading;
+        const level = snap && typeof snap.level === 'string' ? snap.level : null;
+        const rows = snap
+          ? [
+              { id: 'fiveHour', label: t('quota.window.fiveHour'), usage: snap.fiveHour, when: clock },
+              { id: 'weekly', label: t('quota.window.weekly'), usage: snap.weekly, when: day },
+              { id: 'tool', label: t('quota.window.tool'), usage: snap.tool, when: day },
+            ]
+          : EMPTY;
+        let status = null;
+        if (snap) {
+          status = h(
+            'div',
+            { key: 'status', className: 'dsc-quota-status', 'data-stale': snap.stale ? 'true' : undefined, title: snap.stale && snap.lastError ? snap.lastError : undefined },
+            t(snap.stale ? 'quota.staleSince' : 'quota.updatedAt', { time: clock(snap.fetchedAt) }),
+          );
+        } else if (busy) {
+          status = h('div', { key: 'status', className: 'dsc-quota-status' }, t('directory.loading'));
+        } else if (quota.error) {
+          status = h('div', { key: 'status', className: 'dsc-quota-error', role: 'alert' }, t('quota.failed', { message: quota.error }));
+        }
+        return h(
+          'div',
+          { className: 'dsc-quota-pop', onMouseEnter: onEnter, onMouseLeave: onLeave, onPointerDown: onPin },
+          h(
+            'div',
+            { className: 'dsc-quota-head' },
+            h('span', { className: 'dsc-title' }, t('quota.title')),
+            // 套餐档位原样，只是首字母大写（pro → Pro）。
+            level ? h('span', { key: 'level', className: 'dsc-badge' }, level.charAt(0).toUpperCase() + level.slice(1)) : null,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsc-quota-refresh',
+                title: t('quota.refresh'),
+                'aria-label': t('quota.refresh'),
+                'aria-disabled': busy ? 'true' : undefined,
+                'data-busy': busy ? 'true' : undefined,
+                onClick: onRefresh,
+              },
+              ICON.refresh(),
+            ),
+          ),
+          status,
+          // （重置卡放这里：snap.resets 有值时再画。它现在恒为 null，见 parseQuota。）
+          rows.filter((row) => row.usage).map((row) => quotaRow({ ...row, t })),
+          h(
+            'div',
+            { className: 'dsc-quota-foot' },
+            h('a', { className: 'dsc-quota-link', href: QUOTA_USAGE_URL, target: '_blank', rel: 'noopener', onClick: onClose }, t('quota.openUsage'), EXTLINK_ICON),
+          ),
+        );
+      }
+
+      /**
+       * 额度圆环（模型触发器左侧）：固定的 ghost 按钮，盒子的宽高不随数字 / 状态变（见 CSS 的 .dsc-quota）。
+       * 悬停（150ms 后）/ 键盘 Tab 聚焦 / 点击都能打开面板；悬停打开的移开 200ms 后收起，在面板里点过一下就钉住
+       * （只在点外面 / Escape / 再点圆环时关）。点击打开的把焦点移进面板（Popover 的默认行为），悬停 / 聚焦打开的不动焦点。
+       * 数字与弧长都是 5 小时窗口的已用百分比；状态：加载中（环变暗、无数字）、stale（照常显示，面板里标过期）、
+       * 没有快照的错误（环变暗 + 感叹号，title 是错误信息）、两条路由都不在 / 未配置 / 没有任何窗口（不渲染）。
+       */
+      function QuotaRing({ quota, t, lang }) {
+        const anchorRef = useRef(null);
+        const [reason, setReason] = useState(null);
+        const reasonRef = useRef(null);
+        const hoverTimer = useRef(null);
+        const tabbing = useRef(false);
+        const open = reason !== null;
+        const set = useCallback((next) => {
+          reasonRef.current = next;
+          setReason(next);
+        }, []);
+        const close = useCallback(() => {
+          clearTimeout(hoverTimer.current);
+          set(null);
+        }, [set]);
+        // 只认「Tab 键挪过来的焦点」：面板关闭时 Popover 会把焦点还给圆环（Escape、点外面之后），那一次聚焦不能再打开。
+        useEffect(() => {
+          const onKey = (event) => {
+            if (event.key === 'Tab') tabbing.current = true;
+          };
+          const onPointer = () => {
+            tabbing.current = false;
+          };
+          document.addEventListener('keydown', onKey);
+          document.addEventListener('pointerdown', onPointer, true);
+          return () => {
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('pointerdown', onPointer, true);
+          };
+        }, []);
+
+        const snap = quota.snap;
+        const used = snap && snap.fiveHour ? snap.fiveHour.usedPct : null;
+        const tone = used === null ? null : quotaTone(used);
+        const nothingToShow = snap !== null && !snap.fiveHour && !snap.weekly && !snap.tool;
+        const hidden = !quota.enabled || quota.absent !== null || nothingToShow || (!snap && !quota.error && !quota.loading);
+        useEffect(() => {
+          if (hidden && reasonRef.current !== null) close();
+        }, [hidden, close]);
+        // 打开面板立即请求一次（不带 force：Host 那边新鲜就直接回缓存）。
+        useEffect(() => {
+          if (open) void quota.refresh(false);
+        }, [open, quota.refresh]);
+        // 下面的 return 之前的 hook 顺序固定；隐藏时不画（也没有请求在跑）。
+        if (hidden) return null;
+
+        const state = !snap ? (quota.error ? 'error' : 'loading') : 'ok';
+        const shown = !snap ? (quota.error ? '!' : '') : used === null ? '' : used + '%';
+        const aria = used === null ? t('quota.ariaPlain') : t('quota.aria', { pct: used });
+        const openAs = (next) => {
+          clearTimeout(hoverTimer.current);
+          if (reasonRef.current === null) set(next);
+        };
+        const armClose = () => {
+          if (reasonRef.current !== 'hover') return;
+          clearTimeout(hoverTimer.current);
+          hoverTimer.current = setTimeout(close, QUOTA_HOVER_CLOSE_MS);
+        };
+        const cancelClose = () => clearTimeout(hoverTimer.current);
+        const pin = () => {
+          if (reasonRef.current === 'hover') set('click');
+        };
+        return h(
+          React.Fragment,
+          null,
+          h(
+            'button',
+            {
+              key: 'ring',
+              ref: anchorRef,
+              type: 'button',
+              className: 'dsc-quota',
+              'aria-haspopup': 'dialog',
+              'aria-expanded': open,
+              'aria-label': aria,
+              title: !snap && quota.error ? t('quota.failed', { message: quota.error }) : undefined,
+              'data-tone': tone === null ? undefined : tone,
+              'data-state': state,
+              'data-dim': snap ? undefined : 'true',
+              onMouseEnter: () => {
+                cancelClose();
+                if (reasonRef.current === null) hoverTimer.current = setTimeout(() => openAs('hover'), QUOTA_HOVER_OPEN_MS);
+              },
+              onMouseLeave: armClose,
+              onFocus: () => {
+                const viaTab = tabbing.current;
+                tabbing.current = false;
+                if (viaTab) openAs('focus');
+              },
+              onBlur: () => {
+                if (reasonRef.current === 'focus') close();
+              },
+              onClick: () => {
+                // 已钉住 → 收起；悬停 / 聚焦打开的 → 点一下钉住（焦点移进面板）。
+                if (reasonRef.current === 'click') close();
+                else {
+                  cancelClose();
+                  set('click');
+                }
+              },
+            },
+            quotaRingSvg(used),
+            h(
+              'span',
+              { key: 'num', className: 'dsc-quota-num', 'aria-hidden': true },
+              h('span', { key: 'ghost', className: 'dsc-quota-num-ghost' }, '100%'),
+              shown === '' ? null : h('span', { key: 'now' }, shown),
+            ),
+          ),
+          h(
+            Popover,
+            // 圆环在贴右布局里跟着触发器走：只跟右沿的平移，数字位数变化不带着面板走。
+            { key: 'pop', open, anchorRef, onClose: close, label: t('quota.title'), align: 'right', focusPanel: reason === 'click' },
+            h(QuotaPanel, {
+              quota,
+              t,
+              lang,
+              onRefresh: () => {
+                void quota.refresh(true);
+              },
+              onClose: close,
+              onEnter: cancelClose,
+              onLeave: armClose,
+              onPin: pin,
+            }),
+          ),
+        );
+      }
+
+      // ------------------------------------------------------------------
       // 模型选择座位：替换 composer 自带的「选择模型」条目。
       // 数据与动作复用宿主 modelDirectories 服务（与 /model 弹窗共享同一份
       // 会话目录状态），UI 按 ZCode 双栏风格：左 provider 列、右模型列
@@ -1932,7 +2546,7 @@
         );
       }
 
-      function ModelSeat({ locked, available, seatFailed, directory, load, select, resolveText, t, renderSlot, useProjection, onTeamToggle }) {
+      function ModelSeat({ locked, available, seatFailed, directory, load, select, resolveText, t, lang, renderSlot, useProjection, onTeamToggle }) {
         // 目录解析失败时显式抛错 → 条目弃用 → 内置选择器接管（渲染 null 会把座位顶没）。
         if (seatFailed) throw new Error('model directory unavailable - yielding seat to the built-in picker');
         const state = useSyncExternalStore(
@@ -1962,6 +2576,10 @@
         };
 
         const current = state.current;
+        // 额度圆环：只在当前模型走 GLM Coding Plan 路由（provider id 含 coding，如 zai-coding-cn）时请求数据，
+        // 其余 provider 零请求、不渲染。hook 必须排在下面「座位不可用就返回 null」之前。
+        const codingPlan = current !== null && typeof current.provider === 'string' && current.provider.toLowerCase().includes('coding');
+        const quota = useQuota(codingPlan);
         let currentModel;
         for (const group of state.groups) {
           const hit = current !== null ? group.models.find((model) => group.id === current.provider && model.id === current.model) : undefined;
@@ -1989,6 +2607,8 @@
           ...(reasoning.defaultEffort === undefined ? [{ key: 'provider-default', effort: undefined, label: t('model.providerDefault') }] : []),
           ...reasoning.efforts.map((level) => ({ key: level.id, effort: level.id, label: level.name })),
         ];
+        // 触发器里档位名的占位集合：这一模型的所有档位名 + 当前显示的那个（兜底文案、保留下来的档位名可能不在列表里）。
+        const effortGhostLabels = effortName ? Array.from(new Set([...effortPills.map((pill) => pill.label), effortName])) : [];
         const totalModels = state.groups.reduce((sum, group) => sum + group.models.length, 0);
         const baseEffortIndex = Math.max(0, effortPills.findIndex((pill) => pill.effort === effectiveEffort));
         const effIndex = pendingEffort ?? baseEffortIndex;
@@ -2066,6 +2686,8 @@
           });
         };
         const chooseModel = (group, model) => {
+          // 上一次提交还没回来：行是 aria-disabled（不变灰、不丢焦点），防重复提交靠这里的守卫。
+          if (busy) return;
           // 点已选中的模型不再关面板（用户自己点别处关）。
           if (current && current.provider === group.id && current.model === model.id) return;
           // 换模型时保留当前思考强度：不带 reasoningEffort 会被重置成新模型的默认档；
@@ -2088,6 +2710,8 @@
         return h(
           'div',
           { className: 'dsc-modelseat' },
+          // 横排顺序：[额度圆环] [触发器]（两个浮层都 portal 到 body，不占位）。
+          h(QuotaRing, { key: 'quota', quota, t, lang }),
           switchToast ? h(SwitchToast, { key: switchToast.key, text: switchToast.text, onDone: () => setSwitchToast(null) }) : null,
           h(
             'button',
@@ -2111,15 +2735,19 @@
             },
             h('span', { key: 'label', className: 'dsc-mrow-name' },
               currentModel && current ? renderName(activeGroup && activeGroup.id === current.provider ? activeGroup : { id: current.provider, name: current.provider, models: [] }, currentModel, 'trigger', true) : modelLabel),
-            effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, effortName) : null,
-            h('span', { key: 'glyph', className: 'dsc-trigger-glyph' },
-              busy
-                ? h('span', { className: 'dsc-glyph dsc-glyph--spin' }, todoGlyph('in_progress'))
-                : ICON.chevronDown()),
+            // 档位名占固定宽度（所有档位名里最宽的那个）：换档位不改变触发器的几何。
+            effortName
+              ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' },
+                effortGhostLabels.map((label) => h('span', { key: 'ghost:' + label, className: 'dsc-modelseat-effort-ghost', 'aria-hidden': true }, label)),
+                h('span', { key: 'now' }, effortName))
+              : null,
+            // 字形槽定宽：提交期间的 spinner 与 chevron 互换不改变触发器宽度。
+            h('span', { key: 'glyph', className: 'dsc-trigger-glyph' }, busy ? todoGlyph('in_progress') : ICON.chevronDown()),
           ),
           h(
             Popover,
-            { open, anchorRef, onClose: close, label: aria, wide: true },
+            // 触发器贴右（宿主把它钉在发送按钮左边）：浮层只跟它右沿的平移，文字变长只向左长、不带着浮层走。
+            { open, anchorRef, onClose: close, label: aria, wide: true, align: 'right' },
             h(
               'div',
               { className: 'dsc-modelpop' },
@@ -2139,8 +2767,11 @@
                         className: 'dsc-mrow',
                         role: 'option',
                         'aria-selected': activeGroup ? group.id === activeGroup.id : false,
-                        disabled: busy,
-                        onClick: () => setProviderId(group.id),
+                        'aria-disabled': busy ? 'true' : undefined,
+                        onClick: () => {
+                          if (busy) return;
+                          setProviderId(group.id);
+                        },
                         title: providerName(group) + ' · ' + t('model.count', { count: group.models.length }),
                       },
                       h('span', { className: 'dsc-mrow-copy' },
@@ -2151,7 +2782,9 @@
                 h(
                   'div',
                   { className: 'dsc-modelpop-main', role: 'radiogroup', 'aria-label': t('model.models') },
-                  state.status === 'loading' ? h('div', { className: 'dsc-modelpop-note' }, t('model.listLoading')) : null,
+                  // 「正在刷新模型列表…」只在还没有任何模型可列时出现。切换模型 / 档位后宿主会后台重拉列表，
+                  // 已有列表时这一行会把内容顶下去再弹回来（用户反馈的「震一下」就是这个）。
+                  state.status === 'loading' && totalModels === 0 ? h('div', { className: 'dsc-modelpop-note' }, t('model.listLoading')) : null,
                   state.error !== null
                     ? h('div', { className: 'dsc-modelpop-error' },
                         h('span', null, t('model.error', { message: state.error })),
@@ -2174,7 +2807,7 @@
                               className: 'dsc-mrow',
                               role: 'radio',
                               'aria-checked': selected,
-                              disabled: busy,
+                              'aria-disabled': busy ? 'true' : undefined,
                               title: model.name,
                               onClick: () => chooseModel(activeGroup, model),
                             },
@@ -2230,8 +2863,10 @@
                       role: 'switch',
                       'aria-checked': teamEnabled === true,
                       'aria-label': t('team.toggle'),
-                      disabled: busy || teamPending,
+                      'aria-disabled': busy || teamPending ? 'true' : undefined,
+                      'data-pending': teamPending ? 'true' : undefined,
                       onClick: () => {
+                        if (busy || teamPending) return;
                         setTeamPending(true);
                         Promise.resolve(onTeamToggle(!(teamEnabled === true))).then((failure) => {
                           if (failure) showError(String(failure));
@@ -2305,7 +2940,8 @@
               h('div', {
                 className: 'dsc-slider-fill',
                 'data-max': filled && atMax ? 'true' : undefined,
-                'data-highspeed': filled && atMax && highspeed ? 'true' : undefined,
+                // 高速档模型在所有档位都是蓝底（ZCode data-highspeed），最高档再叠蓝→紫渐变层（data-max）。
+                'data-highspeed': filled && highspeed ? 'true' : undefined,
                 style: { width: 'calc(11px + (100% - 22px) * ' + frac + ')' },
               },
                 filled && atMax
@@ -2512,7 +3148,7 @@
             ? h('div', { className: 'dsc-empty' }, t('directory.loading'))
             : rows.length === 0
               ? h('div', { className: 'dsc-empty', style: { paddingLeft: 32, textAlign: 'left' } }, t('directory.empty'))
-              : h('ul', { className: 'dsc-list' }, rows.map((row) => h(TreeRow, { key: row.agent.id, row, onBranch, onOpen, t }))),
+              : h('ul', { className: 'dsc-list dsc-scroll' }, rows.map((row) => h(TreeRow, { key: row.agent.id, row, onBranch, onOpen, t }))),
         );
       }
 
@@ -2567,10 +3203,12 @@
         );
       }
 
-      /** 命令目录：会话里的根工具调用（运行命令），只显示最近 7 条，不做滚动。 */
+      /**
+       * 命令目录：对话窗口里的全部根工具调用（运行命令），新的在前；列表区限高 7 行（.dsc-scroll），超出在列表内滚动。
+       * 对话快照是分页窗口：滚出窗口的更早命令，要先把对话往上翻加载出来才会出现——这本身不多发请求。
+       */
       function CommandDirectory({ runs, onBack, t }) {
-        const shown = runs.slice(-7);
-        const hidden = runs.length - shown.length;
+        const shown = runs.slice().reverse();
         return h(
           'div',
           { key: 'commands' },
@@ -2581,10 +3219,9 @@
             h('span', { className: 'dsc-title' }, t('directory.commands')),
             h('span', { className: 'dsc-count', style: { marginLeft: 'auto' } }, runs.length),
           ),
-          hidden > 0 ? h('div', { className: 'dsc-empty' }, t('directory.more', { count: hidden })) : null,
           shown.length === 0
             ? h('div', { className: 'dsc-empty' }, t('directory.emptyCommands'))
-            : h('ul', { className: 'dsc-list' }, shown.map((run) => h(CommandRow, { key: run.id, run, t }))),
+            : h('ul', { className: 'dsc-list dsc-scroll' }, shown.map((run) => h(CommandRow, { key: run.id, run, t }))),
         );
       }
 
@@ -2615,10 +3252,17 @@
         const running = live ? activity.avatars : EMPTY;
         const title = mode === 'summary' ? t('activity.summaryTitle') : t('activity.title');
         const canNavigate = typeof actions.openSession === 'function';
+        // 打不开时的可见反馈（侧栏与回退两路都失败）：顶部一条 toast；key 每次换新，连点也重新计时。
+        const [openToast, setOpenToast] = useState(null);
         // 点行打开子会话后顺手关掉浮层：宿主复用同一 composer 实例切会话时，
         // 浮层若留着会瞬间变成新会话的名册，视觉上闪变一次。
+        // 打开失败（{ ok:false }）时反过来：浮层留着让用户能重试，只给一条可见提示，不再只写控制台。
         const openChild = (agent, parentId) => {
-          actions.openSession({ parentSessionId: parentId ?? sessionId, childSessionId: agent.id, mode: agent.mode });
+          const result = actions.openSession({ parentSessionId: parentId ?? sessionId, childSessionId: agent.id, mode: agent.mode });
+          if (result && result.ok === false) {
+            setOpenToast({ key: Date.now(), text: t('agent.openFailed') });
+            return;
+          }
           onClose();
         };
         const stopChild = (childId) => actions.stopSubagent(sessionId, childId);
@@ -2729,6 +3373,7 @@
             'data-mode': mode,
           }),
           h(Popover, { key: 'popover', open, anchorRef, onClose, label: title }, body, directories),
+          openToast ? h(SwitchToast, { key: openToast.key, text: openToast.text, onDone: () => setOpenToast(null) }) : null,
         );
       }
 
@@ -3160,6 +3805,17 @@
           } catch (error) {
             lang = 'zh';
           }
+          // 界面语言可以在运行中切换：凡是要按语言格式化日期 / 时间的地方，渲染时现取一次，
+          // 不要在加载时把语言钉死（额度面板的「12月6日 / Dec 6」就是这么来的）。
+          const currentLang = () => {
+            try {
+              const active = ctx.locale?.getLocale?.()?.active;
+              if (typeof active === 'string') return active.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+            } catch (error) {
+              /* 取不到就沿用加载时的语言 */
+            }
+            return lang;
+          };
           ctx.effect(() => ctx.locale.register(NS, DICTS), PLUGIN_ID + ': dictionaries');
           const t = ctx.locale.bind(NS);
 
@@ -3174,25 +3830,33 @@
 
           const actions = {
             /**
-             * 打开一个子智能体子会话。continuable / one-shot 的子会话打进**右侧边栏**
-             * （官方 openChildAside 同款：sidebarRight.openResource + subagentchat 资源），
-             * 不再在对话上方弹嵌套窗口；external 或 sidebarRight 缺席时退回原 openSession。
+             * 打开一个子智能体子会话：送进**右侧边栏**（官方 openChildAside 同款：sidebarRight.openResource +
+             * subagentchat 资源）。地址与官方 subagentChatAddress 逐字一致——必须是带主机名的
+             * `dsh-resource://subagentchat/session/…`：宿主的第一道检查就是 startsWith('dsh-resource://')，
+             * 少一道斜杠会同步抛错（曾经因此「点了没反应」）。
+             * 模式判定与官方对齐：除 external（不是合法地址，宿主只认 one-shot / continuable / unknown）外都送侧栏。
+             * 侧栏与回退各自独立 try：侧栏抛错（地址被拒、当前没有挂载的会话面）时 warn 并退回
+             * uiWorkspace.openSession（主区切换）；回退也失败才返回 { ok:false }，由调用处给用户可见反馈。
              */
             openSession(address) {
-              try {
-                if (address && typeof address === 'object'
-                  && (address.mode === 'continuable' || address.mode === 'one-shot')
-                  && services.sidebarRight && typeof services.sidebarRight.openResource === 'function') {
-                  const resource = 'dsh-resource:subagentchat/session/'
-                    + encodeURIComponent(address.childSessionId)
-                    + '?parent=' + encodeURIComponent(address.parentSessionId)
-                    + '&mode=' + encodeURIComponent(address.mode);
-                  services.sidebarRight.openResource(resource, { kind: 'subagentchat', preferNewPane: true });
+              const sidebar = services.sidebarRight;
+              if (address && typeof address === 'object' && address.mode !== 'external'
+                && sidebar && typeof sidebar.openResource === 'function') {
+                try {
+                  const query = new URLSearchParams({ parent: address.parentSessionId, mode: address.mode });
+                  const resource = 'dsh-resource://subagentchat/session/' + encodeURIComponent(address.childSessionId) + '?' + query;
+                  sidebar.openResource(resource, { kind: 'subagentchat', preferNewPane: true });
                   return { ok: true, aside: true };
+                } catch (error) {
+                  console.warn('[' + PLUGIN_ID + '] right-sidebar open failed, falling back to the main column', error);
                 }
+              }
+              try {
                 ctx.uiWorkspace.openSession(address);
+                return { ok: true, aside: false };
               } catch (error) {
                 console.error('[' + PLUGIN_ID + '] openSession failed', error);
+                return { ok: false, error };
               }
             },
             /**
@@ -3299,7 +3963,9 @@
                       };
                     },
                   },
-                  (props) => h(ModelSeat, props),
+                  // 宿主的标准 props 里没有界面语言：按当前语言现取（语言可在运行中切换），
+                  // 面板里的日期才会跟着界面语言走。
+                  (props) => h(ModelSeat, { ...props, lang: currentLang() }),
                 ),
               );
             } catch (error) {

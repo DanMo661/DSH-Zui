@@ -2,6 +2,7 @@
 // 含出退场动画定格取证，以及「总结从持久数据推导」的一组用例（刷新 / 切会话 / 派发节点 / 历史边界）。
 'use strict';
 const { open, check, summary, sleep, finish } = require('./cdp.cjs');
+const { motion } = require('./motion.cjs');
 
 const PRELUDE = require('./fixtures.cjs');
 
@@ -236,6 +237,15 @@ async function suite1() {
     const gap = after.cap.top - (after.pop.top + after.pop.height);
     check('taller content keeps its bottom edge on the capsule (8px gap), left edge frozen', after.pop.height > before.pop.height + 20 && Math.abs(gap - 8) <= 1.5 && after.pop.left === before.pop.left, { before, after, gap });
 
+    // S14e 内容变矮 / 变高的那一帧：浮层底边不能先脱开胶囊（或先盖住胶囊）再落回。
+    // 回归点：定位曾经经 React 状态再渲染，比内容的高度晚一帧——逐帧采样能采到那一帧 58px 的脱开。
+    const CAPSULE = '#dock .dsc-capsule';
+    // 点按是 React 的离散事件：内容同步换掉，第一帧采到的已是新高度——所以高度的范围要连基线一起比。
+    const shorter = motion(await page.evaluate(`window.__h.frames(() => window.__h.click('.dsc-popover .dsc-back'), 300, '${CAPSULE}')`));
+    check('content getting shorter: the bottom edge stays on the capsule on every frame (no one-frame jump)', shorter.base.pop.height - shorter.popHeight.min > 20 && shorter.gapError === 0 && shorter.popLeft === 0 && shorter.popWidth === 0, shorter);
+    const taller = motion(await page.evaluate(`window.__h.frames(() => window.__h.clickText('.dsc-popover button', '命令目录'), 300, '${CAPSULE}')`));
+    check('content getting taller: the bottom edge stays on the capsule on every frame', taller.popHeight.max - taller.base.pop.height > 20 && taller.gapError === 0 && taller.popLeft === 0 && taller.popWidth === 0 && taller.centerOffset === 0, taller);
+
     // S14c 触发器平移、尺寸不变（输入区上方多出一行）：已打开的浮层要跟着走。
     await page.evaluate("(() => { const sp = document.createElement('div'); sp.id = 'spacer'; sp.style.height = '120px'; document.body.insertBefore(sp, document.getElementById('root')); })()");
     await sleep(150);
@@ -244,6 +254,17 @@ async function suite1() {
     check('trigger translating without resizing → open popover follows it', Math.abs((moved.pop.top - after.pop.top) - 120) <= 1.5 && Math.abs(movedGap - 8) <= 1.5, { after, moved, movedGap });
     await page.evaluate("document.getElementById('spacer').remove()");
     await sleep(150);
+
+    // S14f 触发器横向平移（composer 整体挪动：窗口缩放、侧栏开合）：已打开的浮层跟着走，仍以胶囊为中心、底边仍贴着。
+    // （body 左内边距 24 → 80：胶囊与浮层都该右移 56。）
+    const slide = motion(await page.evaluate(`window.__h.frames(() => { document.body.style.paddingLeft = '80px'; }, 300, '${CAPSULE}')`));
+    const slid = await page.evaluate("({ pop: window.__h.rect('.dsc-popover'), cap: window.__h.rect('#dock .dsc-capsule') })");
+    const slidGap = slid.cap.top - (slid.pop.top + slid.pop.height);
+    check('trigger translating horizontally → open popover follows it, still centred on the capsule', Math.abs(slide.end.trigLeft - 56) <= 1 && Math.abs(slide.end.popLeft - slide.end.trigLeft) <= 0.01 && Math.abs(slid.pop.left - after.pop.left - 56) <= 1 && slide.centerOffset === 0 && slide.gapError === 0 && slide.popWidth === 0 && Math.abs(slidGap - 8) <= 1.5, { slide, slidGap });
+    await page.evaluate("document.body.style.paddingLeft = ''");
+    await sleep(150);
+    const back = await page.evaluate("window.__h.rect('.dsc-popover')");
+    check('trigger moving back → popover returns with it', Math.abs(back.left - after.pop.left) <= 1 && Math.abs(back.top - after.pop.top) <= 1, { after, back });
     await page.evaluate(ESCAPE);
     await sleep(150);
 
@@ -599,11 +620,226 @@ async function suite4() {
   }
 }
 
+// S42–S50 打开子会话：地址必须与官方 subagentChatAddress 逐字一致，替身按宿主规则拒收；
+// 侧栏抛错走回退；两路都失败给可见提示且浮层不关；external 行不可点；unknown 行照官方送侧栏。
+async function suite5() {
+  const page = await open('dock');
+  const AGENTS = [
+    { id: 'c1', label: 'worker-c1', mode: 'continuable', running: true, name: 'worker-c1' },
+    { id: 'o1', label: 'oneshot-o1', mode: 'one-shot', done: true },
+    { id: 'u1', label: 'unknown-u1', mode: 'unknown', done: true },
+    { id: 'e1', label: 'external-e1', mode: 'external', done: true },
+  ];
+  // 与宿主 dsh-client-ui-subagent sidebar-chat/index.tsx subagentChatAddress 同一算法：期望值不靠手抄。
+  const official = (a) => 'dsh-resource://subagentchat/session/' + encodeURIComponent(a.childSessionId) + '?' + new URLSearchParams({ parent: a.parentSessionId, mode: a.mode });
+  const OPTS = { kind: 'subagentchat', preferNewPane: true };
+  const C1 = { parentSessionId: 's1', childSessionId: 'c1', mode: 'continuable' };
+  const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+  try {
+    await page.evaluate(PRELUDE);
+    await page.evaluate('window.__scenario(' + JSON.stringify({ running: true, agents: AGENTS }) + ')');
+    await sleep(450);
+    // 只看导航调用（aside / open）；目录展开记的 refresh 不算。
+    await page.evaluate("window.__nav = function () { return window.__h.calls.session.filter(function (call) { return call[0] === 'aside' || call[0] === 'open'; }); };");
+    const nav = () => page.evaluate('window.__nav().slice()');
+    const clear = () => page.evaluate('window.__h.calls.session.length = 0');
+    const pop = () => page.evaluate("document.querySelectorAll('.dsc-popover').length");
+    const toast = () => page.evaluate("(() => { var el = document.querySelector('.dsc-switchtoast'); return el ? { text: el.textContent, role: el.getAttribute('role') } : null; })()");
+    const clickRow = (name) => page.evaluate("(() => { var hit = Array.from(document.querySelectorAll('.dsc-popover .dsc-item-hit')).find(function (el) { return (el.getAttribute('aria-label') || '').indexOf(" + JSON.stringify(name) + ") >= 0; }); if (!hit) return false; hit.click(); return true; })()");
+    const openCapsule = async () => { await page.evaluate("window.__h.click('#dock .dsc-capsule')"); await sleep(150); };
+    const enterDirectory = async () => { await openCapsule(); await page.evaluate("document.querySelector('.dsc-popover [data-dsc-directory=subagents]').click()"); await sleep(150); };
+    let calls;
+
+    // S42 浮层里在跑的 continuable 行：点在行文字上，最上层就是命中按钮（文字层 pointer-events:none，不抢点击）。
+    // 用真实鼠标事件点下去：地址逐字等于官方 subagentChatAddress、options 同官方，浮层随手关掉，没有提示。
+    await openCapsule();
+    const covered = await page.evaluate("(() => { var hit = document.querySelector('.dsc-popover .dsc-item-hit'); var r = hit.closest('.dsc-item').querySelector('.dsc-title').getBoundingClientRect(); var x = Math.round(r.left + Math.min(30, r.width / 2)), y = Math.round(r.top + r.height / 2); var top = document.elementFromPoint(x, y); return { onButton: top === hit, top: top ? top.tagName + '.' + String(top.className) : null, x, y, aria: hit.getAttribute('aria-label') }; })()");
+    check('row text is covered by its hit button (a click lands on the button)', covered.onButton && covered.aria === '打开子智能体会话：worker-c1', covered);
+    await clear();
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: covered.x, y: covered.y });
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: covered.x, y: covered.y, button: 'left', clickCount: 1 });
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: covered.x, y: covered.y, button: 'left', clickCount: 1 });
+    await sleep(120);
+    calls = await nav();
+    check('popover row (continuable) → right sidebar at the official address, popover closes', same(calls, [['aside', 'dsh-resource://subagentchat/session/c1?parent=s1&mode=continuable', OPTS]]) && calls[0] && calls[0][1] === official(C1) && (await pop()) === 0 && (await toast()) === null, { calls, pop: await pop() });
+
+    // S43 浮层里已结束的 one-shot 行：同样走侧栏，mode 原样进地址。
+    await openCapsule();
+    await clear();
+    if (!(await clickRow('oneshot-o1'))) throw new Error('no popover hit row for oneshot-o1');
+    await sleep(120);
+    calls = await nav();
+    check('popover row (one-shot) → right sidebar, mode kept verbatim', same(calls, [['aside', official({ parentSessionId: 's1', childSessionId: 'o1', mode: 'one-shot' }), OPTS]]) && (await pop()) === 0, { calls });
+
+    // S44 目录里的行：三种合法模式都送侧栏——unknown 与官方一致，不再退回主区。
+    for (const [name, id, mode] of [['worker-c1', 'c1', 'continuable'], ['oneshot-o1', 'o1', 'one-shot'], ['unknown-u1', 'u1', 'unknown']]) {
+      await enterDirectory();
+      await clear();
+      if (!(await clickRow(name))) throw new Error('no directory hit row for ' + name);
+      await sleep(120);
+      calls = await nav();
+      check('directory row (' + mode + ') → right sidebar, parent = the current session', same(calls, [['aside', official({ parentSessionId: 's1', childSessionId: id, mode }), OPTS]]) && (await pop()) === 0, { calls });
+    }
+
+    // S45 目录下钻：孙会话的 parent 是它的直接父会话（c1），不是当前会话。
+    await page.evaluate("(() => { var direct = window.__fx.agents(" + JSON.stringify(AGENTS) + ").sessions; var nested = window.__fx.agents([{ id: 'n1', label: 'nested-n1', mode: 'continuable' }]).sessions; window.__h.set({ sessions: { projectionsBySession: Object.assign({}, direct.projectionsBySession, { c1: { values: { subagentCatalog: nested.projectionsBySession.s1.values.subagentCatalog } } }), byId: Object.assign({}, direct.byId, nested.byId) } }); })()");
+    await sleep(150);
+    await enterDirectory();
+    await page.evaluate("(() => { var chevron = Array.from(document.querySelectorAll('.dsc-popover .dsc-chevron')).find(function (el) { return (el.getAttribute('aria-label') || '').indexOf('worker-c1') >= 0; }); if (!chevron) throw new Error('no expand chevron for worker-c1'); chevron.click(); })()");
+    await sleep(150);
+    await clear();
+    if (!(await clickRow('nested-n1'))) throw new Error('no directory hit row for nested-n1');
+    await sleep(120);
+    calls = await nav();
+    check('nested directory row → parent is the direct parent session, not the current one', same(calls, [['aside', official({ parentSessionId: 'c1', childSessionId: 'n1', mode: 'continuable' }), OPTS]]) && (await pop()) === 0, { calls });
+
+    // S46 external 行：宿主不认这个模式，照旧不可点（没有命中按钮）。
+    await enterDirectory();
+    const external = await page.evaluate("(() => { var li = Array.from(document.querySelectorAll('.dsc-popover .dsc-item')).find(function (el) { return el.textContent.indexOf('external-e1') >= 0; }); return li ? { clickable: li.classList.contains('dsc-item--clickable'), hit: Boolean(li.querySelector('.dsc-item-hit')) } : null; })()");
+    const externalHit = await clickRow('external-e1');
+    check('external row → still not clickable (no hit button)', external && external.clickable === false && external.hit === false && externalHit === false, { external, externalHit });
+    await page.evaluate(ESCAPE);
+    await sleep(100);
+
+    // S47 侧栏抛错（如当前没有挂载的会话面）：必须走回退 uiWorkspace.openSession，地址原样传过去；
+    // 主区切走了，浮层照常关，不弹提示。
+    await page.evaluate('window.__hSidebarFail = true');
+    await openCapsule();
+    await clear();
+    await clickRow('worker-c1');
+    await sleep(120);
+    calls = await nav();
+    check('sidebar throws → falls back to uiWorkspace.openSession with the address', same(calls, [['open', C1]]) && (await pop()) === 0 && (await toast()) === null, { calls, pop: await pop() });
+
+    // S48 两路都失败：回退确实试过了；顶部给一条可见提示，浮层不关，用户能重试；提示 3 秒后自己消失。
+    await page.evaluate('window.__hOpenFail = true');
+    await openCapsule();
+    await clear();
+    await clickRow('worker-c1');
+    await sleep(120);
+    calls = await nav();
+    const shown = await toast();
+    check('sidebar and fallback both throw → fallback attempted, toast 无法打开子会话, popover stays open', same(calls, [['open', C1]]) && (await pop()) === 1 && Boolean(shown) && shown.text === '无法打开子会话' && shown.role === 'status', { calls, pop: await pop(), shown });
+    await clickRow('worker-c1');
+    await sleep(120);
+    check('…the row still answers while the toast is up (a retry records another fallback)', (await nav()).length === 2 && (await pop()) === 1 && (await toast()) !== null);
+    await sleep(3200);
+    check('…the toast dismisses itself after 3s', (await toast()) === null && (await pop()) === 1);
+
+    // S49 英文界面：提示走 en 词典。
+    await page.evaluate(ESCAPE);
+    await sleep(100);
+    await page.evaluate("window.__h.lang = 'en'");
+    await page.evaluate('window.__scenario(' + JSON.stringify({ running: true, agents: AGENTS }) + ')');
+    await sleep(450);
+    await openCapsule();
+    await clear();
+    await clickRow('worker-c1');
+    await sleep(120);
+    const shownEn = await toast();
+    check('en: the failure toast reads English', Boolean(shownEn) && shownEn.text === 'Could not open the subagent session', shownEn);
+    await page.evaluate(ESCAPE);
+    await sleep(100);
+    await page.evaluate("window.__h.lang = 'zh'");
+    await page.evaluate('window.__hOpenFail = false');
+
+    // S50 宿主没有 sidebarRight（或已撤离）：不试侧栏，直接回退。
+    await page.evaluate('window.__scenario(' + JSON.stringify({ running: true, agents: AGENTS }) + ')');
+    await sleep(450);
+    const withdrawn = await page.evaluate("window.__h.withdraw('sidebarRight')");
+    await sleep(80);
+    await openCapsule();
+    await clear();
+    await clickRow('worker-c1');
+    await sleep(120);
+    calls = await nav();
+    check('no sidebarRight service → straight to uiWorkspace.openSession, no aside attempt', withdrawn === true && same(calls, [['open', C1]]) && (await pop()) === 0, { withdrawn, calls });
+  } finally {
+    await finish(page, 'open child session');
+  }
+}
+
+// S51 子智能体目录限高：17 个子智能体时列表区正好放下 7 行（行高 47px × 7 + 行间距 1px × 6 = 335px），
+//     超出在列表内滚动，标题行留在原位（整块浮层不再一起滚）。
+// S52 命令目录列出对话窗口里的全部命令（新的在前）并在入口显示总数，不再有「更早的 N 条未列出」；列表区同样限高。
+async function suite6() {
+  const page = await open('dock');
+  const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance;
+  const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+  try {
+    await page.evaluate(PRELUDE.replace("window.__h.mount('dock');", ''));
+    const agents = Array.from({ length: 17 }, (_, i) => ({ id: 'd' + i, label: 'agent-' + i, done: true }));
+    const commands = Array.from({ length: 10 }, (_, i) => ({ name: i === 0 ? 'Read' : 'Bash', detail: 'cmd ' + i, running: false, time: Date.now() - 100000 + i * 1000 }));
+    await page.evaluate('window.__scenario(' + JSON.stringify({ running: false, agents, commands }) + ')');
+    await page.evaluate("window.__h.mount('dock')");
+    await sleep(500);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(150);
+    const entry = await page.evaluate("(() => { const count = (kind) => document.querySelector('.dsc-popover [data-dsc-directory=' + kind + '] .dsc-count').textContent; return { commands: count('commands'), subagents: count('subagents') }; })()");
+    check('directory entries show totals (17 subagents, 10 commands)', entry.commands === '10' && entry.subagents === '17', entry);
+
+    // S51
+    await page.evaluate("document.querySelector('.dsc-popover [data-dsc-directory=subagents]').click()");
+    await sleep(150);
+    const dir = await page.evaluate(`(() => {
+      const pop = document.querySelector('.dsc-popover');
+      const list = pop.querySelector('ul.dsc-scroll');
+      const head = pop.querySelector('.dsc-head');
+      const rows = Array.from(list.children);
+      const box = list.getBoundingClientRect();
+      const headTop = head.getBoundingClientRect().top;
+      const out = {
+        rows: rows.length, listHeight: box.height, listTop: box.top, listBottom: box.bottom,
+        scrollHeight: list.scrollHeight, clientHeight: list.clientHeight, overflowY: getComputedStyle(list).overflowY,
+        rowHeight: rows[0].getBoundingClientRect().height,
+        seventhBottom: rows[6].getBoundingClientRect().bottom, eighthTop: rows[7].getBoundingClientRect().top,
+        headToFirstRow: box.top - head.getBoundingClientRect().bottom,
+        popScroll: pop.scrollHeight - pop.clientHeight,
+      };
+      list.scrollTop = 10000;
+      const endLast = rows[rows.length - 1].getBoundingClientRect();
+      out.after = { scrollTop: list.scrollTop, headMoved: head.getBoundingClientRect().top - headTop, lastVisible: endLast.bottom <= box.bottom + 0.5 && endLast.top >= box.top - 0.5 };
+      return out;
+    })()`);
+    check(
+      'subagent directory with 17 agents: list capped at exactly 7 rows (≤ 336px), scrolls inside, header stays put',
+      dir.rows === 17 && near(dir.rowHeight, 47) && dir.listHeight <= 336 && dir.listHeight >= 330 && near(dir.seventhBottom, dir.listBottom) && dir.eighthTop >= dir.listBottom - 1
+        && dir.overflowY === 'auto' && dir.scrollHeight > dir.clientHeight && dir.headToFirstRow >= 0 && dir.popScroll === 0
+        && dir.after.scrollTop > 0 && dir.after.headMoved === 0 && dir.after.lastVisible,
+      dir,
+    );
+
+    // S52
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-back').click()");
+    await sleep(150);
+    await page.evaluate("document.querySelector('.dsc-popover [data-dsc-directory=commands]').click()");
+    await sleep(150);
+    const cmd = await page.evaluate(`(() => {
+      const pop = document.querySelector('.dsc-popover');
+      const list = pop.querySelector('ul.dsc-scroll');
+      const names = Array.from(list.querySelectorAll('.dsc-title')).map((el) => el.textContent);
+      const subs = Array.from(list.querySelectorAll('.dsc-sub')).map((el) => el.textContent);
+      return { count: pop.querySelector('.dsc-head .dsc-count').textContent, rows: list.children.length, names, subs, note: pop.textContent.includes('未列出'), listHeight: list.getBoundingClientRect().height, scrollable: list.scrollHeight > list.clientHeight, overflowY: getComputedStyle(list).overflowY };
+    })()`);
+    check(
+      'command directory lists every command in the window, newest first, with the total; capped at 7 rows, no “earlier entries” note',
+      cmd.count === '10' && cmd.rows === 10 && cmd.note === false && same(cmd.subs, [...Array(10).keys()].reverse().map((i) => 'cmd ' + i)) && cmd.names[0] === 'Bash' && cmd.names[9] === 'Read'
+        && cmd.listHeight <= 336 && cmd.scrollable && cmd.overflowY === 'auto',
+      cmd,
+    );
+    await page.shot('dock-07-directory-scroll');
+  } finally {
+    await finish(page, 'directory caps');
+  }
+}
+
 (async () => {
   await suite1();
   await suite2();
   await suite3();
   await suite4();
+  await suite5();
+  await suite6();
   process.exit(summary());
 })().catch((error) => {
   console.error(error);

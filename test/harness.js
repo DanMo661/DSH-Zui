@@ -6,6 +6,10 @@
   window.addEventListener('error', function (event) {
     window.__hErrors.push(String(event.message) + ' @ ' + event.filename + ':' + event.lineno + ':' + event.colno);
   });
+  // 未处理的 Promise 拒绝同样算页面错误（异步链断掉时 window.onerror 抓不到）。
+  window.addEventListener('unhandledrejection', function (event) {
+    window.__hErrors.push('unhandled rejection: ' + String((event.reason && event.reason.stack) || event.reason));
+  });
   var React = window.React;
   var ReactDOM = window.ReactDOM;
   var h = React.createElement;
@@ -13,7 +17,7 @@
   var listeners = new Set();
   var localeRegistry = {};
   var slotEntries = [];
-  var calls = { job: [], session: [], select: [], model: [] };
+  var calls = { job: [], session: [], select: [], model: [], fetch: [], links: [] };
 
   // ---- 模型目录替身：与宿主 modelDirectories.directoryFor(sessionId) 的返回同形 { store, load, select } ----
   var effortLevels = [
@@ -65,18 +69,97 @@
     load: function () {
       return Promise.resolve();
     },
+    // 与宿主 ModelDirectory.select 同形的提交时序：
+    //   ① 立刻置 pending（status='selecting'）→ ② 等会话写入 → ③ 落 current、清 pending。
+    // 真机上 ② 的回执与「持久选择的投影帧」谁先到不固定：__modelSelectOrder = 'current-first'（缺省）
+    // 在一半延迟时先落 current（此时仍在 pending），'clear-first' 则先清 pending 再落 current。
+    // __modelSelectDelay（毫秒，缺省 0）= 0 时三步并在同一次快照里完成——保持原有用例不变。
     select: function (selection) {
       calls.model.push(selection);
-      modelState = Object.assign({}, modelState, { current: { provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort } });
+      const delay = Number(window.__modelSelectDelay) || 0;
+      const next = { provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort };
+      // 落 current 来自投影帧（syncInputs），清 pending 来自 RPC 回执——两次独立的快照更新。
+      const land = () => {
+        modelState = Object.assign({}, modelState, { current: next });
+        window.__modelState = modelState;
+        window.__modelEmit();
+      };
+      const clearPending = () => {
+        modelState = Object.assign({}, modelState, { status: 'ready', pending: null });
+        window.__modelState = modelState;
+        window.__modelEmit();
+      };
+      // 真机上切换模型 / 档位后宿主会后台重拉一遍模型列表（列表还在，status='loading'）。
+      // __modelSelectReload（毫秒，缺省 0）> 0 时提交结束后置 'loading' 这么久再回 'ready'。
+      const reloadList = () => {
+        const ms = Number(window.__modelSelectReload) || 0;
+        if (ms <= 0) return;
+        modelState = Object.assign({}, modelState, { status: 'loading' });
+        window.__modelState = modelState;
+        window.__modelEmit();
+        setTimeout(() => {
+          modelState = Object.assign({}, modelState, { status: 'ready' });
+          window.__modelState = modelState;
+          window.__modelEmit();
+        }, ms);
+      };
+      if (delay <= 0) {
+        land();
+        clearPending();
+        reloadList();
+        return Promise.resolve(true);
+      }
+      // ① 置 pending：此刻起 busy = true，直到 RPC 回执到达才解除。
+      modelState = Object.assign({}, modelState, { status: 'selecting', pending: next });
       window.__modelState = modelState;
       window.__modelEmit();
-      return Promise.resolve(true);
+      const currentFirst = window.__modelSelectOrder !== 'clear-first';
+      const mid = currentFirst ? land : clearPending;
+      const end = currentFirst ? clearPending : land;
+      setTimeout(mid, delay / 2);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          end();
+          reloadList();
+          resolve(true);
+        }, delay);
+      });
     },
   };
+  // ---- 右侧边栏替身：按宿主规则校验地址，不是来者不拒。----
+  // 规则逐字取自 DSH 0.2.2-rc.5：
+  //   dsh-client-ui-sidebar-right/src/client/service.ts placeResource：地址不以 'dsh-resource://' 开头 → 同步 throw；
+  //   同包 tab-registry.ts claim(kind) → dsh-client-ui-subagent/src/client/sidebar-chat/index.tsx parseSubagentChatAddress：
+  //   主机名 subagentchat、路径 /session/<child>、parent 非空、mode 只认 one-shot / continuable / unknown，否则 throw。
+  // openResource 返回 void、不 reject：错误只会以同步异常出现（调用方必须自己 try）。
+  // 旧替身什么都收：地址少一道斜杠（'dsh-resource:subagentchat/…'）时用例照样全绿，真机上却点了没反应。
+  var SIDEBAR_MODES = ['one-shot', 'continuable', 'unknown'];
+  function checkSidebarAddress(resource, options) {
+    if (typeof resource !== 'string' || resource.indexOf('dsh-resource://') !== 0) {
+      throw new Error('sidebarRight: no registered tab type claims "' + resource + '"');
+    }
+    var kind = options && options.kind;
+    if (kind !== 'subagentchat') throw new Error('sidebarRight: no tab type is registered as "' + kind + '"');
+    var url = null;
+    try { url = new URL(resource); } catch (error) { url = null; }
+    var parts = url ? url.pathname.split('/').filter(Boolean) : [];
+    var parent = url ? url.searchParams.get('parent') : null;
+    var mode = url ? url.searchParams.get('mode') : null;
+    if (!url || url.hostname !== 'subagentchat' || parts.length !== 2 || parts[0] !== 'session' || !parent || SIDEBAR_MODES.indexOf(mode) === -1) {
+      throw new Error('sidebarRight: tab type "subagentchat" refuses "' + resource + '"');
+    }
+  }
   var services = {
     jobs: null,
     remote: { subagents: { interruptByUser: function (id) { calls.session.push(['stop', id]); return Promise.resolve({ accepted: true }); } } },
-    sidebarRight: { openResource: function (resource, options) { calls.session.push(['aside', resource, options]); } },
+    sidebarRight: {
+      openResource: function (resource, options) {
+        checkSidebarAddress(resource, options);
+        // 故障注入：window.__hSidebarFail = true → 地址合法、认领之后宿主仍抛错（如当前没有挂载的会话面）。
+        if (window.__hSidebarFail === true) throw new Error('sidebarRight: no session surface is mounted');
+        calls.session.push(['aside', resource, options]);
+      },
+    },
     modelDirectories: { directoryFor: function () { return modelDirectory; } },
   };
 
@@ -151,6 +234,51 @@
   var pendingInject = {};
   if (location.hash === '#nojobs') services.jobs = null;
 
+  // ---- window.fetch 替身：额度路由按路径编程应答，没编程的一律 404；绝不落到真实网络 ----
+  // （测试页是 file://，真 fetch 也只会抛错，这里要的是确定性。）
+  // 应答规格 __h.fetch.set(path, spec)：
+  //   { json }              200 + JSON（payload 与 Host 半边下发的同形）
+  //   { status, text }      非 JSON 应答（缺省 404 'not found'；status 200 + HTML = 网关回了页面）
+  //   { reject }            fetch 直接抛（断网）：给 Error 实例原样抛，给字符串就包成 TypeError(message)
+  //   { hold: true, then }  挂起，直到 __h.fetch.release(path) 才按 then 应答（造「在途」）
+  //   函数                  每次调用现算：(url, init, nth) => 规格（第 n 次才失败 / 才成功）
+  // 每次调用都记进 __h.calls.fetch：{ url, route, force, accept, nth, at }（at = 页面时钟）。
+  var fetchRoutes = Object.create(null);
+  var fetchHeld = [];
+  window.fetch = function (url, init) {
+    var path = String(url);
+    var route = path.split('?')[0];
+    var nth = calls.fetch.filter(function (call) { return call.route === route; }).length + 1;
+    calls.fetch.push({ url: path, route: route, force: path.indexOf('force=1') >= 0, accept: (init && init.headers && init.headers.accept) || null, nth: nth, at: Date.now() });
+    var spec = fetchRoutes[route];
+    if (typeof spec === 'function') spec = spec(path, init, nth);
+    return new Promise(function (resolve, reject) {
+      var respond = function (current) {
+        if (current && current.reject) return reject(typeof current.reject === 'string' ? new TypeError(current.reject) : current.reject);
+        if (current && Object.prototype.hasOwnProperty.call(current, 'json')) {
+          return resolve(new Response(JSON.stringify(current.json), { status: current.status || 200, headers: { 'content-type': 'application/json; charset=utf-8' } }));
+        }
+        return resolve(new Response(current && current.text !== undefined ? current.text : 'not found', { status: (current && current.status) || 404 }));
+      };
+      if (spec && spec.hold) {
+        fetchHeld.push({ route: route, fire: function () { respond(spec.then || { status: 404 }); } });
+        return;
+      }
+      respond(spec || { status: 404 });
+    });
+  };
+  // 点链接不真的跳转（那会离开测试页 / 访问外网）：记下 href / target / rel 并取消缺省动作。
+  // capture 阶段只拦缺省行为，事件照常冒泡，React 的 onClick 仍会触发。
+  document.addEventListener('click', function (event) {
+    var link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (!link) return;
+    calls.links.push({ href: link.getAttribute('href'), target: link.getAttribute('target'), rel: link.getAttribute('rel') });
+    event.preventDefault();
+  }, true);
+  var timerScale = 1;
+  var timerScaleWrapped = false;
+  var realDateNow = null;
+
   var ctx = {
     effect: function (fn) {
       var dispose = fn();
@@ -222,6 +350,8 @@
     uiWorkspace: {
       openSession: function (address) {
         calls.session.push(['open', address]);
+        // 故障注入：window.__hOpenFail = true → 主区也打不开（如 sessions.retain 认不出这个会话）。
+        if (window.__hOpenFail === true) throw new Error('sessions.retain: unknown session');
       },
     },
     sidebarRight: services.sidebarRight,
@@ -418,16 +548,43 @@
   var root = null;
   var mountKey = 0;
   // 模型座位：按真实运行时的约定组装 props——标准 kit + 条目自己 inject 的结果，t 绑条目的 locale。
+  // 外面的骨架照抄宿主 composer（见 harness.html 的 .composer-*）：卡片贴窗口底部居中，底部一行
+  // 右侧对齐 [模型触发器][发送按钮]——触发器贴右，文字变宽时左边沿移动、右边沿不动。
   function Model() {
     // 渲染计数：给「重渲染不能重置 Toast 计时」之类的用例证明重渲染真的发生了。
     window.__hModelRenders = (window.__hModelRenders || 0) + 1;
-    var entry = entryOf('conversation.input.model');
-    if (!entry) return h('div', { id: 'model' }, 'no model seat registered');
-    var props = useStandardProps();
+    const entry = entryOf('conversation.input.model');
+    const props = useStandardProps();
+    // 真宿主的标准 props 里没有界面语言（模型座位是我们自己补进去的）：这里同样删掉，
+    // 否则「面板里的日期跟着界面语言走」这条回归在测试台里永远测不出来。
+    delete props.lang;
     props.locked = Boolean(window.__h && window.__h.locked);
-    props.t = ctx.locale.bind(entry.options.locale);
     props.onTeamToggle = function () {};
-    return h('div', { id: 'model', style: { width: 520, marginTop: 320 } }, h(entry.component, Object.assign(props, entry.inject('s1'))));
+    if (entry) props.t = ctx.locale.bind(entry.options.locale);
+    return h(
+      'div',
+      { id: 'model', className: 'composer-host' },
+      h(
+        'div',
+        { className: 'composer-card composer-card--model', id: 'card' },
+        h('div', { className: 'composer-editor', id: 'editor' }),
+        h(
+          'div',
+          { className: 'composer-row', id: 'row' },
+          h('div', { className: 'composer-tools' }, h('span', { className: 'composer-add', 'aria-hidden': 'true' }, '+')),
+          h(
+            'div',
+            { className: 'composer-trailing', id: 'trailing' },
+            h(
+              'div',
+              { className: 'composer-standard', id: 'standard' },
+              entry ? h(entry.component, Object.assign(props, entry.inject('s1'))) : 'no model seat registered',
+            ),
+            h('button', { type: 'button', className: 'composer-send', id: 'send', 'aria-label': 'send' }, '↑'),
+          ),
+        ),
+      ),
+    );
   }
 
   function render(scenario) {
@@ -538,6 +695,8 @@
       calls.job.length = 0;
       calls.session.length = 0;
       calls.select.length = 0;
+      calls.fetch.length = 0;
+      calls.links.length = 0;
       emit();
     },
     set: function (patch) {
@@ -551,6 +710,67 @@
     // 丢掉当前 React root（未捕获的渲染错误会让 createRoot 注销自己），下次 mount 用新 root。
     resetRoot: function () {
       root = null;
+    },
+    // 直接改写模型目录的 current（场景准备用），同一步清掉 pending。
+    model: function (current) {
+      modelState = Object.assign({}, modelState, {
+        current: current ? { provider: current.provider, model: current.model, reasoningEffort: current.reasoningEffort } : null,
+        status: 'ready',
+        pending: null,
+      });
+      window.__modelState = modelState;
+      window.__modelEmit();
+    },
+    // 给某个模型改名（不可变更新：快照必须是新对象，订阅方才会重渲染）——长名字的布局用例用。
+    renameModel(provider, modelId, name) {
+      modelState = Object.assign({}, modelState, {
+        groups: modelState.groups.map((group) => (group.id === provider ? { ...group, models: group.models.map((model) => (model.id === modelId ? { ...model, name } : model)) } : group)),
+      });
+      window.__modelState = modelState;
+      window.__modelEmit();
+    },
+    // 往模型目录里加一个 GLM Coding Plan 的 provider：当前会话选它时额度圆环才出现。
+    codingProvider: function () {
+      if (!modelState.groups.some(function (group) { return group.id === 'zai-coding-cn'; })) {
+        modelState = Object.assign({}, modelState, {
+          groups: modelState.groups.concat([{ id: 'zai-coding-cn', name: 'Z.ai Coding Plan', models: [{ id: 'glm-4.6', name: 'GLM-4.6', reasoning: { efforts: effortLevels, defaultEffort: 'high' } }] }]),
+        });
+        window.__modelState = modelState;
+        window.__modelEmit();
+      }
+    },
+    fetch: {
+      set: function (path, spec) { fetchRoutes[path] = spec; },
+      clear: function () { fetchRoutes = Object.create(null); },
+      release: function (path) {
+        var due = fetchHeld.filter(function (held) { return held.route === path; });
+        fetchHeld = fetchHeld.filter(function (held) { return held.route !== path; });
+        due.forEach(function (held) { held.fire(); });
+        return due.length;
+      },
+    },
+    // 快进定时器：≥ 30 秒的延时（只有额度的轮询 / 退避会用到）按 scale 倍缩短；更短的（动画、Toast）原样。
+    fastTimers: function (scale) {
+      if (!timerScaleWrapped) {
+        timerScaleWrapped = true;
+        var realSetTimeout = window.setTimeout;
+        window.setTimeout = function (fn, ms) {
+          var delay = Number(ms) || 0;
+          var rest = Array.prototype.slice.call(arguments, 2);
+          return realSetTimeout.apply(window, [fn, delay >= 30000 ? Math.max(1, Math.round(delay / timerScale)) : delay].concat(rest));
+        };
+      }
+      timerScale = scale || 1;
+    },
+    // 把页面时钟拨快 ms 毫秒（额度的闲置判定看的是 Date.now）；传 0 复位。
+    clockShift: function (ms) {
+      if (realDateNow === null) realDateNow = Date.now;
+      Date.now = ms ? function () { return realDateNow() + ms; } : realDateNow;
+    },
+    // 模拟页面隐藏 / 重新可见：document.visibilityState 只读，用 getter 顶掉，再派发 visibilitychange。
+    visibility: function (state) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return state; } });
+      document.dispatchEvent(new Event('visibilitychange'));
     },
     // jobs 服务晚到 / 撤离：先跑上一次注入的 disposer，再按现在的服务状态重新注入（与 cordis 作用域重入同义）。
     provide: function (name) {
@@ -613,6 +833,60 @@
       var hit = els.find(function (el) { return (el.textContent || '').indexOf(text) >= 0; });
       if (!hit) return false;
       hit.click();
+      return true;
+    },
+    // 逐帧取证：先记一帧基线，执行 action()，之后 ms 毫秒内每个 rAF 采一帧。rAF 回调在本帧布局 / 绘制之前跑，
+    // 采样时读 rect 会强制同步布局——采到的就是这一帧真正画出来的几何（定位若有滞后，会原样留在样本里）。
+    // anchor 是浮层锚点的选择器（缺省：模型触发器）；rows 是要盯透明度的行的选择器（缺省：面板里的行）。
+    frames: function (action, ms, anchor, rows) {
+      anchor = anchor || '#model .dsc-modeltrigger';
+      rows = rows || '.dsc-popover .dsc-mrow';
+      return new Promise(function (resolve) {
+        var rect = function (el) {
+          if (!el) return null;
+          var r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        };
+        var snap = function () {
+          var list = Array.prototype.slice.call(document.querySelectorAll(rows));
+          var opacities = list.map(function (el) { return Number(getComputedStyle(el).opacity); });
+          var active = document.activeElement;
+          var focus = 'none';
+          if (active) focus = active === document.body ? 'body' : String(active.className || '').indexOf('dsc-mrow') >= 0 ? 'row' : active.tagName.toLowerCase() + (active.id ? '#' + active.id : '');
+          return {
+            t: Math.round(performance.now()),
+            pop: rect(document.querySelector('.dsc-popover')),
+            trig: rect(document.querySelector(anchor)),
+            glyph: rect(document.querySelector(anchor + ' > span:last-child')),
+            rowMin: opacities.length ? Math.min.apply(Math, opacities) : null,
+            nativeDisabled: document.querySelectorAll('.dsc-popover [disabled]').length,
+            focus: focus,
+          };
+        };
+        var first = snap();
+        action();
+        var started = performance.now();
+        var list = [];
+        // 每一帧都走 rAF 采：插件的对位回调先于采样器注册、先执行，采到的就是「对位之后、绘制之前」的几何。
+        // （动作之后同步采的那一下不是画出来的帧，不算。）
+        var tick = function () {
+          list.push(snap());
+          if (performance.now() - started < ms) requestAnimationFrame(tick);
+          else resolve({ first: first, frames: list });
+        };
+        requestAnimationFrame(tick);
+      });
+    },
+    // 相当于在 range 输入上按了一次方向键：值变（onChange → 预览）后松键（keyup → 提交）。
+    // 合成键盘事件不会触发原生控件的缺省行为，所以值用原生 setter 写（绕开 React 的值追踪，onChange 才会触发）。
+    pressRange: function (selector, value) {
+      var input = document.querySelector(selector);
+      if (!input) return false;
+      input.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
       return true;
     },
   };

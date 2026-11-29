@@ -17,6 +17,19 @@
   .host-trigger:disabled { color: var(--dsw-alias-label-dimmed, #b0b4ba); }
   .host-trigger svg { display: block; }
   .host-chevron { color: var(--dsw-alias-label-tertiary); }
+  /* 模型座位的宿主骨架：关键规则与数值照抄 InputBar.module.css（本仓库自写，不是宿主样式表）。
+     composer 是一张贴窗口底部、水平居中的卡片；底部一行（.row）space-between，
+     右侧组 .trailing{flex:none;margin-left:auto} 里是 .standardControls[模型座位] + 发送按钮。
+     模型触发器因此「贴右」：文字一变宽，右边沿不动、左边沿移动。 */
+  .composer-host { position: fixed; left: 24px; right: 24px; top: 24px; bottom: 24px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; pointer-events: none; }
+  .composer-card--model { width: min(780px, 100%); height: auto; padding: 6px; pointer-events: auto; }
+  .composer-editor { height: 64px; padding: 10px 12px; box-sizing: border-box; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-tertiary); }
+  .composer-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 8px 6px; min-width: 0; container-type: inline-size; }
+  .composer-tools { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .composer-add { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); line-height: 1; }
+  .composer-trailing { display: flex; align-items: center; flex: none; margin-left: auto; gap: 12px; min-width: 0; }
+  .composer-standard { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .composer-send { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: none; border-radius: 999px; background: var(--dsw-alias-brand-primary); color: #fff; transform: translateY(-2px); font-size: 16px; line-height: 1; cursor: pointer; }
 </style>
 <div id="root"></div>
 <script src="vendor/react.production.min.js"></script>

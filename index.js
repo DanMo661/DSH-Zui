@@ -1,10 +1,293 @@
 /**
  * dsh-pulse —— Host 半边。
  *
- * 纯界面插件：Host 侧没有任何行为。这个空的 apply 只是让插件成为一条
- * 普通的 Loader 条目；全部功能在浏览器半边 `client.js` 里，由 package.json
- * 的 `dsh.client` 声明被发现和加载。
+ * 界面全部在浏览器半边 `client.js`（由 package.json 的 `dsh.client` 声明被发现和加载，
+ * 不依赖本文件）。Host 侧只做一件浏览器做不了的事：代浏览器去查 GLM Coding Plan 的
+ * 额度。API key 由 DSH 的凭据服务按引用名保管（默认 `ZAI_CODING_CN_API_KEY`，与
+ * `zai-coding-cn` 路由读的是同一条），只在 Host 进程内拼进上游请求头，绝不进入下发
+ * 的 payload、日志或错误文本。
+ *
+ * 注册一条经鉴权的精确路由（在 /api 信任栅栏与浏览器鉴权之后，只有 owner 可达）：
+ *
+ *   GET /api/dsh-pulse/quota[?force=1]
+ *
+ * HTTP 恒 200、`cache-control: no-store`。payload 五种形状（浏览器半边用同一个解析器消费）：
+ *   新鲜成功        { ok:true, configured:true, quota:<上游 data 或 null>, fetchedAt:<ms>, cached:false }
+ *   命中缓存        同上，cached:true（fetchedAt 仍是上次成功拉取的时刻）
+ *   上游失败有缓存  上次成功 payload + cached:true, stale:true, lastError:<string>
+ *   上游失败无缓存  { ok:false, configured:true, error:<string>, fetchedAt:<ms> }
+ *   凭据未配置      { ok:false, configured:false, error:<string>, fetchedAt:<ms> }
+ *
+ * 60 秒内存缓存（`minIntervalSec`，下限 30 秒）+ 并发去重（同一时刻只打一次上游）；
+ * `?force=1` 跳过新鲜度判断。每次刷新都重新解析 key：凭据改了，下一次请求就生效。
+ *
+ * connection 服务缺席时不让插件加载失败（浏览器半边的功能不依赖它）：console.warn 一次，
+ * 返回空的 disposer。
+ *
+ * 做法参考了 Everglow28/dsh-glm-quota-dock（MIT），改编说明见 NOTICE.md。
  */
 
-/** Loader 可见的空实现；功能全部由浏览器半边承载。 */
-export function apply() {}
+const TAG = 'dsh-pulse';
+const DEFAULT_ENDPOINT = 'https://open.bigmodel.cn';
+const DEFAULT_API_KEY_REF = 'ZAI_CODING_CN_API_KEY';
+const DEFAULT_MIN_INTERVAL_SEC = 60;
+const MIN_INTERVAL_SEC = 30;
+const REQUEST_TIMEOUT_MS = 20_000;
+const ROUTE_PATH = '/api/dsh-pulse/quota';
+const UPSTREAM_PATH = '/api/monitor/usage/quota/limit';
+const MAX_UPSTREAM_MESSAGE = 200;
+const REDACTED = '[redacted]';
+// 与 DSH 凭据引用名的语法一致（@deepseek-ai/dsh-credentials 的 REF_PATTERN）。
+const REF_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const NOOP = () => {};
+
+/**
+ * 最小 Standard Schema（`~standard.validate`，零依赖）：加载时校验类型、补默认值；
+ * 非法配置返回 issues，Loader 以此让插件加载失败并给出明确信息。
+ */
+export const Config = {
+  '~standard': {
+    version: 1,
+    vendor: TAG,
+    validate: validateConfig,
+  },
+};
+
+function validateConfig(value) {
+  if (value === undefined || value === null) value = {};
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    return { issues: [{ message: 'config must be an object', path: [] }] };
+  }
+  const out = {};
+  const issues = [];
+  // 缺省（undefined / null）走默认值；给了但不是非空字符串才算非法。
+  const optionalText = (key) => {
+    const raw = value[key];
+    if (raw === undefined || raw === null) return { given: false, text: '' };
+    if (typeof raw !== 'string' || raw.trim() === '') {
+      issues.push({ message: `${key} must be a non-empty string`, path: [key] });
+      return { given: false, text: '' };
+    }
+    return { given: true, text: raw.trim() };
+  };
+
+  const endpoint = optionalText('endpoint');
+  if (!endpoint.given) out.endpoint = DEFAULT_ENDPOINT;
+  else if (isHttpUrl(endpoint.text)) out.endpoint = endpoint.text.replace(/\/+$/, '');
+  else {
+    issues.push({
+      message: `endpoint must be an http(s) URL such as ${DEFAULT_ENDPOINT}`,
+      path: ['endpoint'],
+    });
+  }
+
+  const apiKeyRef = optionalText('apiKeyRef');
+  if (!apiKeyRef.given) out.apiKeyRef = DEFAULT_API_KEY_REF;
+  else if (REF_NAME.test(apiKeyRef.text)) out.apiKeyRef = apiKeyRef.text;
+  else {
+    issues.push({
+      message: `apiKeyRef must be an environment-variable-style name such as ${DEFAULT_API_KEY_REF}`,
+      path: ['apiKeyRef'],
+    });
+  }
+
+  const apiKey = optionalText('apiKey');
+  if (apiKey.given) out.apiKey = apiKey.text;
+
+  const interval = value.minIntervalSec;
+  if (interval === undefined || interval === null) out.minIntervalSec = DEFAULT_MIN_INTERVAL_SEC;
+  else if (typeof interval !== 'number' || !Number.isFinite(interval) || interval <= 0) {
+    issues.push({
+      message: `minIntervalSec must be a positive number of seconds (${MIN_INTERVAL_SEC} or more takes effect)`,
+      path: ['minIntervalSec'],
+    });
+  } else {
+    out.minIntervalSec = Math.max(MIN_INTERVAL_SEC, interval);
+  }
+
+  return issues.length > 0 ? { issues } : { value: out };
+}
+
+function isHttpUrl(text) {
+  try {
+    const { protocol } = new URL(text);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/** 声明依赖：排在这两个服务之后激活。 */
+export const inject = ['connection', 'credentials'];
+
+/**
+ * Host 插件：注册经鉴权的 /api/dsh-pulse/quota 精确 Fetch 路由，返回它的 disposer；
+ * connection 服务缺席时 warn 一次、返回空的 disposer（见文件头）。
+ */
+export function apply(ctx, config) {
+  const validated = validateConfig(config);
+  if (validated.issues) {
+    throw new Error(`${TAG}: invalid config: ${validated.issues.map((issue) => issue.message).join('; ')}`);
+  }
+  const settings = validated.value;
+
+  const connection = ctx?.get?.('connection');
+  if (typeof connection?.fetch?.register !== 'function') {
+    console.warn(`${TAG}: connection service is unavailable; GET ${ROUTE_PATH} is not served (the UI is unaffected)`);
+    return NOOP;
+  }
+  if (settings.apiKey) {
+    console.warn(`${TAG}: config.apiKey is set in plain config; prefer a credential reference (apiKeyRef)`);
+  }
+  // 缓存与去重状态属于这一次 apply：配置变更重启插件时自然清空，不同实例互不串味。
+  const state = { cached: null, inflight: null };
+  return connection.fetch.register({
+    path: ROUTE_PATH,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: (request) => serve(ctx, settings, state, request),
+  });
+}
+
+/** 路由处理：任何情况下都是 HTTP 200 的 JSON（内部异常也不例外）。 */
+async function serve(ctx, settings, state, request) {
+  let payload;
+  try {
+    payload = await getQuota(ctx, settings, state, wantsForce(request));
+  } catch (error) {
+    payload = {
+      ok: false,
+      configured: true,
+      error: redact(`internal error: ${describe(error)}`, settings.apiKey),
+      fetchedAt: Date.now(),
+    };
+  }
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+function wantsForce(request) {
+  try {
+    return new URL(request.url).searchParams.get('force') === '1';
+  } catch {
+    return false;
+  }
+}
+
+// 带最小间隔的缓存读取：缓存足够新直接返回；force 跳过新鲜度判断；
+// 并发请求共享同一个进行中的刷新（inflight 去重）。
+function getQuota(ctx, settings, state, force) {
+  const fresh = state.cached !== null && Date.now() - state.cached.fetchedAt < settings.minIntervalSec * 1000;
+  if (fresh && !force) return Promise.resolve({ ...state.cached, cached: true });
+  if (state.inflight === null) {
+    state.inflight = refresh(ctx, settings, state).finally(() => {
+      state.inflight = null;
+    });
+  }
+  return state.inflight;
+}
+
+// 刷新一次：先解析 key（失败 = 未配置，configured:false），再打上游。
+// 上游失败时已有缓存就降级为 stale 数据，没有缓存就整体失败。
+async function refresh(ctx, settings, state) {
+  let key;
+  try {
+    key = await resolveKey(ctx, settings);
+  } catch (error) {
+    return { ok: false, configured: false, error: describe(error), fetchedAt: Date.now() };
+  }
+  try {
+    const quota = await fetchQuota(settings.endpoint, key);
+    const payload = { ok: true, configured: true, quota, fetchedAt: Date.now(), cached: false };
+    state.cached = payload;
+    return payload;
+  } catch (error) {
+    const message = clip(redact(describe(error), key));
+    if (state.cached !== null) return { ...state.cached, cached: true, stale: true, lastError: message };
+    return { ok: false, configured: true, error: message, fetchedAt: Date.now() };
+  }
+}
+
+// 解析上游鉴权 key：优先 config.apiKey（内联兜底），否则按引用名问凭据服务。
+// key 只留在这一次刷新的调用栈里，不进 state。
+async function resolveKey(ctx, settings) {
+  if (settings.apiKey) return settings.apiKey;
+  const credentials = ctx.get('credentials');
+  if (typeof credentials?.resolve !== 'function') throw new Error('credentials service is unavailable');
+  const ref = settings.apiKeyRef;
+  let resolved;
+  try {
+    resolved = await credentials.resolve(ref);
+  } catch (error) {
+    throw new Error(`credential "${ref}" could not be resolved: ${describe(error)}`);
+  }
+  const value = typeof resolved?.value === 'string' ? resolved.value.trim() : '';
+  if (value === '') throw new Error(`credential "${ref}" is not configured`);
+  return value;
+}
+
+// 上游：GET {endpoint}/api/monitor/usage/quota/limit，Authorization 为裸 key（不加 Bearer），
+// 响应 { code: 200, success: true, data: ... }。错误文本的脱敏与截断统一在 refresh 的 catch 里做。
+async function fetchQuota(endpoint, key) {
+  const fail = (text) => new Error(text);
+  let response;
+  try {
+    response = await fetch(endpoint + UPSTREAM_PATH, {
+      headers: { Authorization: key, accept: 'application/json' },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw fail(`upstream request failed: ${describe(error?.cause ?? error)}`);
+  }
+  if (!response.ok) throw fail(`upstream HTTP ${response.status}`);
+  let body;
+  try {
+    body = await response.json();
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw fail(`upstream request failed: ${describe(error)}`);
+    }
+    throw fail('upstream returned a non-JSON body');
+  }
+  const object = body !== null && typeof body === 'object';
+  if (!object || body.code !== 200 || body.success === false) {
+    const code = object && body.code !== undefined ? String(body.code) : '?';
+    const msg = object && typeof body.msg === 'string' ? body.msg : 'unknown';
+    throw fail(`upstream error ${code}: ${msg}`);
+  }
+  return scrubJson(body.data ?? null, key);
+}
+
+// 脱敏：上游若把 key 回显进 data / msg（不该发生，但 key 不出 Host 是硬约束），
+// 序列化文本里出现的一律换成 [redacted]。needle 取 JSON 转义后的形态，
+// 含引号 / 反斜杠的 key 也能命中。
+function scrubJson(value, key) {
+  if (value === null || value === undefined) return null;
+  const needle = JSON.stringify(key).slice(1, -1);
+  return JSON.parse(JSON.stringify(value).split(needle).join(REDACTED));
+}
+
+function redact(text, secret) {
+  return secret && text ? text.split(secret).join(REDACTED) : text;
+}
+
+function clip(text) {
+  return text.length > MAX_UPSTREAM_MESSAGE ? text.slice(0, MAX_UPSTREAM_MESSAGE) + '…' : text;
+}
+
+// 错误 → 一行文本。非普通 Error 带上类名（TimeoutError: …）；
+// Node 的连接失败是 message 为空的 AggregateError，真正的原因在 errors[0]。
+function describe(error) {
+  if (error === undefined || error === null) return 'unknown error';
+  if (typeof error !== 'object') return String(error);
+  const message = typeof error.message === 'string' ? error.message : '';
+  if (message === '' && Array.isArray(error.errors) && error.errors.length > 0) return describe(error.errors[0]);
+  const name = typeof error.name === 'string' && error.name !== 'Error' ? `${error.name}: ` : '';
+  return name + (message || String(error));
+}
