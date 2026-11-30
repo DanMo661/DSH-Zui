@@ -833,6 +833,91 @@ async function suite6() {
   }
 }
 
+/** 名册与目录行上的模型标签：各子会话的 modelSelection 投影 →「模型名 · 档位名」。 */
+async function suite7() {
+  const page = await open('dock');
+  const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance;
+  const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
+  const row = (name) => page.evaluate("(() => { var li = Array.from(document.querySelectorAll('.dsc-popover .dsc-item')).find(function (el) { var t = el.querySelector('.dsc-title'); return t && t.textContent === " + JSON.stringify(name) + "; }); if (!li) return { missing: true }; var tag = li.querySelector('.dsc-modeltag'); return { text: tag ? tag.textContent : null, title: tag ? tag.getAttribute('title') : null, height: li.getBoundingClientRect().height }; })()");
+  const refreshes = () => page.evaluate("window.__h.calls.session.filter(function (call) { return call[0] === 'refresh'; }).map(function (call) { return call[1]; })");
+  try {
+    await page.evaluate(PRELUDE);
+    // 四个在跑的子智能体：m1 有 next（模型 + 档位）；m2 只有 lastUsed 且没记档位；m3 的型号不在目录里；m4 还没发出第一次请求。
+    await page.evaluate(`(() => {
+      const base = window.__fx.agents([{ id: 'm1', running: true }, { id: 'm2', running: true }, { id: 'm3', running: true }, { id: 'm4', running: true }]);
+      const extra = {
+        m1: { values: { modelSelection: { next: { provider: 'deepseek-official', model: 'glm-5.4', reasoningEffort: 'max' }, lastUsed: null } } },
+        m2: { values: { modelSelection: { next: null, lastUsed: { provider: 'deepseek-official', model: 'glm-5.3-flashx' } } } },
+        m3: { values: { modelSelection: { next: { provider: 'acme', model: 'mystery-7b', reasoningEffort: 'high' }, lastUsed: null } } },
+        m4: { values: { modelSelection: { next: null, lastUsed: null } } },
+      };
+      const projections = Object.assign({}, base.sessions.projectionsBySession, extra);
+      window.__scenario({ running: true, agents: [{ id: 'm1', running: true }, { id: 'm2', running: true }, { id: 'm3', running: true }, { id: 'm4', running: true }] });
+      window.__h.set({ sessions: Object.assign({}, base.sessions, { projectionsBySession: projections }) });
+      window.__h.calls.session.length = 0;
+    })()`);
+    await sleep(450);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    const t1 = await row('agent-m1');
+    const t2 = await row('agent-m2');
+    const t3 = await row('agent-m3');
+    const t4 = await row('agent-m4');
+    check('roster row shows the subagent’s model and effort from its modelSelection projection (names from the model catalog)', t1.text === 'GLM-5.4 · Max' && t1.title === 'deepseek-official/glm-5.4 · Max' && near(t1.height, 47), t1);
+    check('lastUsed is used when there is no next; no effort recorded → model name only', t2.text === 'GLM-5.3-FlashX' && t2.title === 'deepseek-official/glm-5.3-flashx', t2);
+    check('a route outside the catalog falls back to the raw ids', t3.text === 'mystery-7b · high' && t3.title === 'acme/mystery-7b · high', t3);
+    check('no request recorded yet → no model tag, row unchanged', t4.text === null && t4.title === null && near(t4.height, 47), t4);
+    const first = (await refreshes()).slice().sort();
+    check('opening the roster refreshes each listed subagent’s projections once', same(first, ['m1', 'm2', 'm3', 'm4']), first);
+
+    // 关上再打开：再补一轮（投影可能变了），但同一次打开里不重复请求。
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(200);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    const again = await refreshes();
+    check('reopening the roster refreshes again (once per subagent per opening)', again.length === 8 && same(again.slice().sort(), ['m1', 'm1', 'm2', 'm2', 'm3', 'm3', 'm4', 'm4']), again);
+
+    // 目录视图：同样的标签；目录行各补一次投影。
+    await page.evaluate("window.__h.calls.session.length = 0");
+    await page.evaluate("document.querySelector('.dsc-popover [data-dsc-directory=subagents]').click()");
+    await sleep(250);
+    const d1 = await row('agent-m1');
+    const d3 = await row('agent-m3');
+    const d4 = await row('agent-m4');
+    check('directory rows carry the same model tags', d1.text === 'GLM-5.4 · Max' && d3.text === 'mystery-7b · high' && d4.text === null, { d1, d3, d4 });
+    const dirRefresh = (await refreshes()).slice().sort();
+    check('entering the directory refreshes each listed subagent once', same(dirRefresh, ['m1', 'm2', 'm3', 'm4']), dirRefresh);
+
+    // 目录服务撤离（可选服务）或会话解析不到目录：标签退回原始 id，不报错。
+    // directoryFor 抛错发生在取目录那一刻：先让它抛，再重挂一次浮层所在的组件树，然后打开。
+    await page.evaluate("window.__h.directoryFor(function () { throw new Error('ui-model-selection: session resolved no scope'); }); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await sleep(200);
+    await page.evaluate("window.__h.mount('dock')");
+    await sleep(300);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    const thrown = await row('agent-m1');
+    check('when directoryFor throws the tag falls back to the raw route', thrown.text === 'glm-5.4 · max' && thrown.title === 'deepseek-official/glm-5.4 · max', thrown);
+    await page.evaluate('window.__h.directoryFor(null)');
+    await page.evaluate("window.__h.catalogService(false); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await sleep(200);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    const bare = await row('agent-m1');
+    check('without the model catalog service the tag falls back to the raw route', bare.text === 'glm-5.4 · max' && bare.title === 'deepseek-official/glm-5.4 · max', bare);
+    await page.evaluate("window.__h.catalogService(true); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await sleep(200);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    const back = await row('agent-m1');
+    check('when the service comes back the names come back', back.text === 'GLM-5.4 · Max', back);
+    await page.shot('dock-08-model-tags');
+  } finally {
+    await finish(page, 'model tags');
+  }
+}
+
 (async () => {
   await suite1();
   await suite2();
@@ -840,6 +925,7 @@ async function suite6() {
   await suite4();
   await suite5();
   await suite6();
+  await suite7();
   process.exit(summary());
 })().catch((error) => {
   console.error(error);

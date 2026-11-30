@@ -356,10 +356,14 @@
     '.dsc-glyph--strong{color:var(--dsw-alias-label-primary)}',
     '.dsc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}',
     '.dsc-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary)}',
+    // 标题行 = 名字 + 右侧的模型标签（子智能体在用的「模型名 · 档位」）：名字过长时省略，标签不被挤掉，行高不变。
+    '.dsc-title-line{display:flex;align-items:center;gap:8px;min-width:0}',
+    '.dsc-title-line>.dsc-title{flex:0 1 auto}',
+    '.dsc-modeltag{flex:none;min-width:0;max-width:50%;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}',
     '.dsc-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}',
     '.dsc-sub--error{color:var(--dsw-alias-state-error-primary)}',
-    '.dsc-item[data-state=done]>.dsc-main>.dsc-title{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}',
-    '.dsc-item[data-state=failed]>.dsc-main>.dsc-title{color:var(--dsw-alias-state-error-primary)}',
+    '.dsc-item[data-state=done]>.dsc-main .dsc-title{color:var(--dsw-alias-label-tertiary);text-decoration:line-through}',
+    '.dsc-item[data-state=failed]>.dsc-main .dsc-title{color:var(--dsw-alias-state-error-primary)}',
     '.dsc-stop{flex:none;display:inline-flex;align-items:center;gap:4px;height:22px;margin-left:4px;padding:0 7px;border:0;border-radius:6px;background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;cursor:pointer}',
     '@media(hover:hover){.dsc-stop:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}',
     '.dsc-stop:disabled{opacity:.5;cursor:default}',
@@ -1951,7 +1955,73 @@
         return [busy, failed, run];
       }
 
-      function AgentRow({ agent, now, onOpen, onStop, t }) {
+      /** 造一个「当前会话的模型目录」hook（与 composer 的模型选择器共用同一份快照），用来把子智能体投影里的原始 id 翻成显示名。
+       *  getService 在每次取目录时现调：modelDirectories 是可选服务，可能晚到；拿不到服务或 directoryFor 抛（会话解析不到目录）都给空目录，标签退回原始 id。 */
+      function makeModelCatalogHook(getService) {
+        return function useModelCatalog(sessionId) {
+          // 服务按身份进依赖：可选服务晚到 / 撤离后的下一次渲染就会跟上。
+          let service;
+          try {
+            service = getService();
+          } catch (error) {
+            service = undefined;
+          }
+          const directory = useMemo(() => {
+            try {
+              return service && typeof service.directoryFor === 'function' ? service.directoryFor(sessionId) : undefined;
+            } catch (error) {
+              return undefined;
+            }
+          }, [service, sessionId]);
+          const store = directory && directory.store;
+          const state = useSyncExternalStore(
+            store ? (listener) => store.subscribe(listener) : () => () => {},
+            () => (store ? store.getSnapshot() : null),
+          );
+          return state && Array.isArray(state.groups) ? state.groups : EMPTY;
+        };
+      }
+
+      /** 子智能体的模型标签：投影 values.modelSelection 的 next（没有则 lastUsed）→「模型名 · 档位名」。
+       *  两个都为空（子智能体还没发出第一次请求）就不显示；目录里找不到型号时用原始 id。title 给完整的路由。 */
+      function modelTag(selection, groups) {
+        const route = selection && typeof selection === 'object' ? (selection.next ?? selection.lastUsed) : null;
+        if (!route || typeof route.model !== 'string') return null;
+        let name = route.model;
+        let effort = typeof route.reasoningEffort === 'string' ? route.reasoningEffort : '';
+        for (const group of groups) {
+          if (group.id !== route.provider) continue;
+          const model = (group.models || []).find((item) => item.id === route.model);
+          if (!model) break;
+          name = model.name || model.id;
+          if (effort && model.reasoning && Array.isArray(model.reasoning.efforts)) effort = (model.reasoning.efforts.find((level) => level.id === effort) || {}).name || effort;
+          break;
+        }
+        return { text: effort ? name + ' · ' + effort : name, title: String(route.provider) + '/' + route.model + (effort ? ' · ' + effort : '') };
+      }
+
+      /** 标题行：名字 + 右侧的模型标签。 */
+      function TitleLine({ label, model }) {
+        return h(
+          'span',
+          { className: 'dsc-title-line' },
+          h('span', { className: 'dsc-title', title: label }, label),
+          model ? h('span', { key: 'model', className: 'dsc-modeltag', title: model.title }, model.text) : null,
+        );
+      }
+
+      /** 请求一次某会话的投影；动作缺席或被拒绝都静默。 */
+      function refreshQuietly(actions, id) {
+        if (!actions || typeof actions.refreshProjections !== 'function') return;
+        try {
+          const result = actions.refreshProjections(id);
+          if (result && typeof result.catch === 'function') result.catch(() => {});
+        } catch (error) {
+          /* 目标不可用时静默 */
+        }
+      }
+
+      function AgentRow({ agent, now, onOpen, onStop, model, t }) {
         const failedFlag = useTransientFlag(FEEDBACK_MS);
         const [stopping, failed, runStop] = useStopAction(
           async (id) => {
@@ -1974,7 +2044,7 @@
             h(
               'span',
               { key: 'main', className: 'dsc-main' },
-              h('span', { className: 'dsc-title', title: agent.label }, agent.label),
+              h(TitleLine, { key: 'title', label: agent.label, model }),
               h('span', { className: cls('dsc-sub', failed && 'dsc-sub--error'), title: sub }, failed ? t('agent.stopFailed') : sub),
             ),
           canStop ? h(StopButton, { key: 'stop', armed: false, busy: stopping, label: t('agent.stop'), confirmLabel: t('agent.stop'), onStop: () => runStop(agent.id) }) : null,
@@ -3100,7 +3170,7 @@
       }
 
       /** 目录树的一行：可展开的子目录带 chevron；点击正文用「直接父会话 + 子会话」地址打开它。 */
-      function TreeRow({ row, onBranch, onOpen, t }) {
+      function TreeRow({ row, onBranch, onOpen, model, t }) {
         const { agent, parentId, level, expandable, open, loading } = row;
         const canOpen = !agent.external && typeof onOpen === 'function';
         const sub = [modeLabel(agent, t), agent.external ? null : stateLabel(agent, t), loading ? t('directory.loading') : null].filter(Boolean).join(' · ');
@@ -3115,13 +3185,13 @@
           h(
             'span',
             { key: 'main', className: 'dsc-main' },
-            h('span', { className: 'dsc-title', title: agent.label }, agent.label),
+            h(TitleLine, { key: 'title', label: agent.label, model }),
             sub ? h('span', { className: 'dsc-sub', title: sub }, sub) : null,
           ),
         );
       }
 
-      function SubagentDirectory({ sessionId, projections, summaries, statuses, expanded, onBranch, onOpen, onRefresh, t }) {
+      function SubagentDirectory({ sessionId, projections, summaries, statuses, expanded, onBranch, onOpen, onRefresh, catalog, t }) {
         const direct = projections?.[sessionId]?.values?.subagentCatalog;
         const loaded = Array.isArray(direct);
         useEffect(() => {
@@ -3147,6 +3217,22 @@
           walk(sessionId, 0);
           return out;
         }, [projections, summaries, statuses, sessionId, expanded]);
+        // 行上的模型标签来自各子会话的 modelSelection 投影，只有挂载或刷新之后才有：目录里每个非外部的子智能体
+        // 各补一次投影（每次打开最多 20 个），之后挂上的会话由控制流推送更新。
+        const refreshed = useRef(new Set());
+        const rowIds = rows.map((row) => row.agent.id).join(',');
+        useEffect(() => {
+          let budget = 20 - refreshed.current.size;
+          for (const row of rows) {
+            if (budget <= 0) return;
+            if (row.agent.external || refreshed.current.has(row.agent.id)) continue;
+            refreshed.current.add(row.agent.id);
+            refreshQuietly({ refreshProjections: onRefresh }, row.agent.id);
+            budget -= 1;
+          }
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, [rowIds]);
+        const tagOf = (agent) => modelTag(projections?.[agent.id]?.values?.modelSelection, catalog);
         return h(
           'div',
           { key: 'subagents' },
@@ -3161,7 +3247,7 @@
             ? h('div', { className: 'dsc-empty' }, t('directory.loading'))
             : rows.length === 0
               ? h('div', { className: 'dsc-empty', style: { paddingLeft: 32, textAlign: 'left' } }, t('directory.empty'))
-              : h('ul', { className: 'dsc-list dsc-scroll' }, rows.map((row) => h(TreeRow, { key: row.agent.id, row, onBranch, onOpen, t }))),
+              : h('ul', { className: 'dsc-list dsc-scroll' }, rows.map((row) => h(TreeRow, { key: row.agent.id, row, onBranch, onOpen, model: tagOf(row.agent), t }))),
         );
       }
 
@@ -3267,6 +3353,26 @@
         const canNavigate = typeof actions.openSession === 'function';
         // 打不开时的可见反馈（侧栏与回退两路都失败）：顶部一条 toast；key 每次换新，连点也重新计时。
         const [openToast, setOpenToast] = useState(null);
+        // 行上的模型标签：当前会话的模型目录翻名 + 各子会话的 modelSelection 投影（只有挂载或刷新之后才有）。
+        const catalog = typeof actions.useModelCatalog === 'function' ? actions.useModelCatalog(sessionId) : EMPTY;
+        const tagOf = (agent) => modelTag(projections?.[agent.id]?.values?.modelSelection, catalog);
+        // 打开浮层时给名册里的子智能体各补一次投影（每次打开最多 20 个）；关上后清零，下次打开再补。
+        const refreshed = useRef(new Set());
+        const rosterIds = [...running, ...ended].map((agent) => agent.id).join(',');
+        useEffect(() => {
+          if (!open) {
+            refreshed.current = new Set();
+            return;
+          }
+          let budget = 20 - refreshed.current.size;
+          for (const id of rosterIds ? rosterIds.split(',') : []) {
+            if (budget <= 0) return;
+            if (refreshed.current.has(id)) continue;
+            refreshed.current.add(id);
+            refreshQuietly(actions, id);
+            budget -= 1;
+          }
+        }, [open, rosterIds]);
         // 点行打开子会话后顺手关掉浮层：宿主复用同一 composer 实例切会话时，
         // 浮层若留着会瞬间变成新会话的名册，视觉上闪变一次。
         // 打开失败（{ ok:false }）时反过来：浮层留着让用户能重试，只给一条可见提示，不再只写控制台。
@@ -3309,6 +3415,7 @@
             onBranch: toggleBranch,
             onOpen: canNavigate ? openChild : undefined,
             onRefresh: actions.refreshProjections,
+            catalog,
             t,
           });
         } else if (view === 'workflows') {
@@ -3332,7 +3439,7 @@
             }
           }
           if (running.length > 0) {
-            sections.push(h('ul', { key: 'running', className: 'dsc-list' }, running.map((agent) => h(AgentRow, { key: agent.id, agent, now, onStop: stopChild, onOpen: canNavigate ? openChild : undefined, t }))));
+            sections.push(h('ul', { key: 'running', className: 'dsc-list' }, running.map((agent) => h(AgentRow, { key: agent.id, agent, now, onStop: stopChild, onOpen: canNavigate ? openChild : undefined, model: tagOf(agent), t }))));
           }
           if (liveJobsView) sections.push(liveJobsView);
           if (commandsView) sections.push(commandsView);
@@ -3342,7 +3449,7 @@
           const endedShown = ended.slice(0, budget);
           budget -= endedShown.length;
           if (endedShown.length > 0) {
-            sections.push(h('ul', { key: 'ended', className: 'dsc-list' }, endedShown.map((agent) => h(AgentRow, { key: agent.id, agent, now, onOpen: canNavigate ? openChild : undefined, t }))));
+            sections.push(h('ul', { key: 'ended', className: 'dsc-list' }, endedShown.map((agent) => h(AgentRow, { key: agent.id, agent, now, onOpen: canNavigate ? openChild : undefined, model: tagOf(agent), t }))));
           }
           const settledJobsView = endedJobs.length > 0 && jobs && budget > 0
             ? h('ul', { key: 'settled', className: 'dsc-list' }, endedJobs.slice().reverse().slice(0, budget).map((job) => h(JobRow, { key: String(job.id), job, sessionId, service: jobs, now, t })))
@@ -3842,6 +3949,9 @@
           ctx.effect(() => () => style.remove(), PLUGIN_ID + ': styles');
 
           const actions = {
+            // 名册 / 目录行上的模型标签：父会话的模型目录（可选服务 modelDirectories，现取）把型号 id 翻成显示名。
+            // 这一层才拿得到真实的 ctx；做成身份稳定的 hook 经 actions 传进胶囊。
+            useModelCatalog: makeModelCatalogHook(() => ctx.modelDirectories),
             /**
              * 打开一个子智能体子会话：送进**右侧边栏**（官方 openChildAside 同款：sidebarRight.openResource +
              * subagentchat 资源）。地址与官方 subagentChatAddress 逐字一致——必须是带主机名的

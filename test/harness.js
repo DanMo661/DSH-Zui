@@ -355,6 +355,8 @@
       },
     },
     sidebarRight: services.sidebarRight,
+    // 可选服务 modelDirectories 的直接读取（名册行上的模型标签用它把型号 id 翻成显示名）；__h.directoryFor 可临时替换。
+    modelDirectories: services.modelDirectories,
     // 与 cordis 的可选服务注入同形：名字到位就带真实替身调用回调，缺席给空对象。
     // 记下每个名字的回调，供 __h.provide / __h.withdraw 模拟服务晚到与撤离（会先跑上一次的 disposer）。
     inject: function (names, cb) {
@@ -829,6 +831,14 @@
       return ctx.slots.entries(name).map(function (e) {
         return { name: e.options.name, key: e.options.key, id: e.options.id, priority: e.options.priority, locale: e.options.locale, component: e.component.name || (e.component === HostPermission ? 'HostPermission' : '?') };
       });
+    },
+    // 目录服务替身：__h.directoryFor(fn) 临时替换 modelDirectories.directoryFor（传 null 恢复）——测「会话解析不到目录」等异常路径。
+    directoryFor: function (fn) {
+      ctx.modelDirectories.directoryFor = fn || function () { return modelDirectory; };
+    },
+    // __h.catalogService(false) 模拟可选服务 modelDirectories 撤离（true 恢复）。
+    catalogService: function (present) {
+      ctx.modelDirectories = present === false ? undefined : services.modelDirectories;
     },
     reset: function (next) {
       Object.keys(state).forEach(function (key) {

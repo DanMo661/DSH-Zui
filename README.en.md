@@ -57,7 +57,7 @@ When you are on a GLM Coding Plan, a ring appears to the left of the model picke
 
 Status capsules above the input box. While subagents or background tasks are running, the capsule reads "Active N"; click to open the roster and stop any of them in place. When they finish it reads "Done N", and it stays: it is still there after a page reload or after you switch away and come back.
 
-The capsule also holds three directories: subagents, workflows and commands. Click any row in the subagent directory, and that subagent's session opens in the right sidebar.
+The capsule also holds three directories: subagents, workflows and commands. Click any row in the subagent directory, and that subagent's session opens in the right sidebar. Every roster and directory row shows the model and effort that subagent is using.
 
 <div align="center">
   <img src="assets/capsule-live.png" width="49%" alt="The Active capsule and its roster" />
@@ -108,6 +108,7 @@ After installing, **restart DSH** and reload the page. Once uninstalled or disab
 - Built and tested on DeepSeek Harness 0.2.2-rc.5 (Desktop, Windows).
 - The quota ring appears only with a GLM Coding Plan, and the ring shows the usage of the 5-hour window.
 - The quota ring reads your GLM Coding Plan API key on this machine and uses it only to query the official usage endpoint; it is not sent anywhere else.
+- To give a subagent a different model, tick the allowed models under Subagents in the DSH settings and ask the agent to pick one when it dispatches; the plugin only shows the model, it does not switch it.
 
 ## License and credits
 

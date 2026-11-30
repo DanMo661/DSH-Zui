@@ -36,6 +36,8 @@ const TODOS = [
 const REVIEWER = { id: 'a1', label: 'reviewer', title: '检查模型面板' };
 const TESTER = { id: 'a2', label: 'tester', title: '验证额度面板' };
 const COMMAND = { name: 'pwsh', detail: 'pnpm run test' };
+// 名册 / 目录行上的模型标签（示例）：reviewer 跑在 GLM-5.4 · Max，tester 跑在 GLM-5.3-FlashX（没记档位）；其余子智能体不显示。
+const MODELS = { a1: { provider: 'zai-coding-cn', model: 'glm-4.6', reasoningEffort: 'max' }, a2: { provider: 'zai-coding-cn', model: 'glm-5.3-flashx' } };
 const LEVELS = ['minimal', 'low', 'medium', 'high', 'max'].map((id, index) => ({ id, name: ['Minimal', 'Low', 'Medium', 'High', 'Max'][index] }));
 const QUOTA = {
   ok: true,
@@ -68,6 +70,8 @@ const STAGE = `(() => {
     // 深色下不加投影：近黑的影子落在近黑的底上只剩几级色阶，会看成一圈一圈的灰带，靠描边区分就够了。
     '.composer-card{box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l2),0 1px 2px rgba(13,13,13,.04),0 12px 32px rgba(13,13,13,.08)}',
     'body[data-ds-dark-theme] .composer-card{box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l3)}',
+    // 示意的滚动条是盖在列表右沿上的（真机的滚动条自己占位）：限高列表里的行多留一点右边距，行尾的模型标签不被它压住。
+    '.dsc-scroll>.dsc-item{padding-right:18px}',
   ].join('');
   document.head.appendChild(style);
   window.__shot = {
@@ -180,23 +184,47 @@ async function directory(page) {
 }
 
 // ---- 插件市场展示图（docs/preview.svg、docs/preview.zh.svg）----
-// 市场详情页只收一张自包含的 SVG（640×300），里面就一张 2 倍位图。拼三块，全是测试台里的真界面：
+// 市场详情页只收一张自包含的 SVG（640×300），里面就一张 2 倍位图。拼四块，全是测试台里的真界面：
 // 底部输入区全貌（上方一行胶囊，卡片底行是权限档位 / 额度圆环 / 模型触发器），右上模型选择面板
-// （右缘贴着模型触发器，像刚点开；去掉团队开关那一行），左上四个权限档位竖排。浅色主题、圆角外透明，明暗页面都能看。
+// （右缘贴着模型触发器，像刚点开；去掉团队开关那一行），左上一列子智能体：运行中的调用卡，下面是子智能体目录浮层的顶部
+// （标题行 + 前三行，裁掉的底边抹圆）。左列两块同宽、同一倍率，整列高度贴满输入区上方那条水平带。
+// 浅色主题、圆角外透明，明暗页面都能看。
 const DOCS = path.join(__dirname, '..', 'docs');
-const SHOWCASE = { width: 640, height: 300, top: 32, side: 24, bottom: 24, gap: 12, stripZoom: 0.76 };
+// columnGap：左列两块之间的距离；directoryRows：目录浮层留几行；cropRadius：裁口圆角的半径。都是画布像素。
+const SHOWCASE = { width: 640, height: 300, top: 32, side: 24, bottom: 24, gap: 12, stripZoom: 0.76, columnGap: 10, directoryRows: 2, cropRadius: 7 };
 const LINES_EN = ['Redo the README screenshots as 5:3 cards, in a light and a dark set.', 'Check each one for padding and clipping, then run the tests.'];
+// 左列的示例数据：调用卡与 toolCards() 的第一张是同一张（reviewer，运行中 48 秒），名册与 directoryShot() 逐行相同
+// （同 id → 同一种头像颜色）。英文的任务名换成一句短的英文。
+const CALL_TITLE_EN = 'Check the model panel';
+const DIRECTORY = [
+  { id: 'a1', label: 'reviewer', done: true, mode: 'one-shot' },
+  { id: 'b1', label: 'implementer', done: true },
+  { id: 'a2', label: 'tester', done: true },
+  { id: 'a3', label: 'porter', done: false },
+  { id: 'b2', label: 'scout', done: true },
+  { id: 'b3', label: 'writer', done: true },
+  { id: 'b4', label: 'auditor', done: true, mode: 'one-shot' },
+  { id: 'b5', label: 'debugger', running: true },
+  { id: 'b6', label: 'optimizer', done: true },
+];
 
-/** 只截主角、不铺画布：连 margin 以内的投影一起截（位图 SCALE 倍）。返回 data URL 和 CSS 像素的尺寸。 */
+/** 只截主角、不铺画布：连 margin 以内的投影一起截（位图 SCALE 倍）。返回 data URL 和 CSS 像素的尺寸；
+ *  snap 是主角左上角离整数像素的残差（截图按整数像素取，主角本身可以落在小数位置上），组版时用它把主角摆正。 */
 async function grab(page, selectors, margin) {
   const box = await page.evaluate(`window.__shot.box(${q(selectors)})`);
   if (!box) throw new Error('showcase: subject not found (' + selectors.join(', ') + ')');
+  const snap = { x: box.x - Math.round(box.x), y: box.y - Math.round(box.y) };
   const rect = { x: Math.round(box.x) - margin, y: Math.round(box.y) - margin, width: Math.round(box.width) + margin * 2, height: Math.round(box.height) + margin * 2 };
   const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { ...rect, scale: 1 } });
-  return { url: 'data:image/png;base64,' + data, width: rect.width, height: rect.height, margin };
+  return { url: 'data:image/png;base64,' + data, width: rect.width, height: rect.height, margin, snap };
 }
 
-// 组版在页面里用 canvas 做：各块按 CSS 像素摆到 640×300 的画布上，位图 SCALE 倍。
+// 组版在页面里用 canvas 做：各块按 CSS 像素摆到 640×300 的画布上，位图 SCALE 倍。每块画到画布的 (x, y, width, height)，
+// 截图的原始尺寸不必等于它（左列两块是缩小了画的）。
+//   crop = { sx, sy, sw, sh }   只取截图里这块 CSS 像素矩形（位图乘倍率）；不给就是整张。
+//   round = { x, y, width, height, radius }   有裁口的块（浮层只取了顶部）：块的本体是画布上的 (x, y, width, height)，
+//                               底边两个角抹成 radius 的圆角；四周投影留的边照留，但在底部最后一段渐隐——
+//                               浮层自己的投影在裁口以下还有，硬切会留一道边。
 const COMPOSE = `(async (spec) => {
   const images = await Promise.all(spec.parts.map((part) => new Promise((resolve, reject) => {
     const img = new Image();
@@ -209,7 +237,62 @@ const COMPOSE = `(async (spec) => {
   canvas.height = spec.height * spec.scale;
   const context = canvas.getContext('2d');
   context.scale(spec.scale, spec.scale);
-  spec.parts.forEach((part, index) => context.drawImage(images[index], part.x, part.y, part.width, part.height));
+  // 上方两角直、底下两角抹圆的路径。
+  const bottomRounded = (c, x, y, width, height, radius) => {
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(x + width, y);
+    c.lineTo(x + width, y + height - radius);
+    c.arcTo(x + width, y + height, x + width - radius, y + height, radius);
+    c.lineTo(x + radius, y + height);
+    c.arcTo(x, y + height, x, y + height - radius, radius);
+    c.closePath();
+  };
+  spec.parts.forEach((part, index) => {
+    const image = images[index];
+    const source = part.crop ? [part.crop.sx * spec.scale, part.crop.sy * spec.scale, part.crop.sw * spec.scale, part.crop.sh * spec.scale] : [0, 0, image.width, image.height];
+    // 缩小了画的块（目标宽 ≠ 截出来的宽）用高质量重采样；原尺寸的块保持缺省（双线性在硬边旁边不振铃）。
+    context.imageSmoothingQuality = Math.abs(part.width * spec.scale - source[2]) > 0.5 ? 'high' : 'low';
+    if (!part.round) { context.drawImage(image, ...source, part.x, part.y, part.width, part.height); return; }
+    // 有裁口的块先在一张临时画布上裁好：整块铺一层「到底部渐隐」的蒙版（四边的投影跟着渐隐），
+    // 本体的矩形从蒙版里清掉再填回不透明的圆角本体——抹掉的那两个角必须全透明，本体里的内容不受渐隐影响。
+    const { x, y, width, height, radius } = part.round;
+    const temp = document.createElement('canvas');
+    temp.width = Math.round(part.width * spec.scale);
+    temp.height = Math.round(part.height * spec.scale);
+    const tc = temp.getContext('2d');
+    tc.imageSmoothingQuality = 'high';
+    tc.drawImage(image, ...source, 0, 0, temp.width, temp.height);
+    const kx = temp.width / part.width; // 临时画布上每个画布像素对应的设备像素数（≈ 位图倍率）
+    const ky = temp.height / part.height;
+    // 本体在临时画布里的位置对齐到设备像素（左缘、裁口那条底边）：贴回画布后这两条边正好落在设备像素上，是干净的一列 / 一行。
+    const bx = Math.round((x - part.x) * kx) / kx;
+    const by = Math.round((y - part.y + height) * ky) / ky - height;
+    const mask = document.createElement('canvas');
+    mask.width = temp.width;
+    mask.height = temp.height;
+    const mc = mask.getContext('2d');
+    mc.scale(kx, ky);
+    const edge = mc.createLinearGradient(0, by + height - radius * 2, 0, by + height);
+    edge.addColorStop(0, '#000');
+    edge.addColorStop(1, 'rgba(0,0,0,0)');
+    mc.fillStyle = edge;
+    mc.fillRect(0, 0, part.width, by + height);
+    mc.globalCompositeOperation = 'destination-out';
+    mc.fillRect(bx, by, width, height);
+    mc.globalCompositeOperation = 'source-over';
+    mc.fillStyle = '#000';
+    bottomRounded(mc, bx, by, width, height, radius);
+    mc.fill();
+    tc.globalCompositeOperation = 'destination-in';
+    tc.drawImage(mask, 0, 0);
+    // 再按设备像素 1:1 贴回画布，位置取整到设备像素、本体的左缘 / 底边对到画布上最近的设备像素：裁口是一条硬边，
+    // 再采样一次会在旁边振铃（深色底上就是一道浅线），落在半个像素上则会带一条抗锯齿的灰边。
+    context.save();
+    context.imageSmoothingEnabled = false;
+    context.drawImage(temp, (Math.round(x * spec.scale) - Math.round(bx * kx)) / spec.scale, (Math.round((y + height) * spec.scale) - Math.round((by + height) * ky)) / spec.scale, temp.width / spec.scale, temp.height / spec.scale);
+    context.restore();
+  });
   return canvas.toDataURL('image/png');
 })`;
 
@@ -257,19 +340,46 @@ async function showcase(page, lang) {
   const pickerRight = side + anchor * 780 * SHOWCASE.stripZoom;
   parts.push({ ...picker, x: pickerRight - (picker.width - PANEL * 2) - PANEL, y: stripTop - SHOWCASE.gap - (picker.height - PANEL * 2) - PANEL });
 
-  // 3) 四个权限档位竖排（像展开的档位菜单）：摆在左上，与面板同一条水平带里垂直居中。
-  await page.evaluate(`window.__h.lang = ${q(lang)}; window.__h.reset(); window.__h.mount('permgrid')`);
-  await page.evaluate("document.getElementById('permgrid').style.cssText += ';grid-template-columns:auto;gap:6px'; window.__shot.zoom(0.9)");
-  await sleep(300);
-  const pills = await grab(page, ['#permgrid'], 6);
-  parts.push({ ...pills, x: side - 6, y: SHOWCASE.top + (band - (pills.height - 12)) / 2 - 6 });
-  await page.evaluate('window.__shot.zoom(1)');
+  // 3) 左上一列（取代原来的权限档位）：子智能体调用卡在上，子智能体目录浮层的顶部在下，左缘贴着输入区。
+  // 3a) 目录浮层：与 capsule-directory 配图同一场景（点开活动胶囊 → 点进子智能体目录），只取到第三行下面。
+  await openDirectory(page, lang);
+  await page.evaluate('window.__shot.still(1800)');
+  // 裁口 = 第三行的下缘 + 浮层自己的下内边距：底下留这一圈，块里最后一行才不贴着裁边。
+  const cut = await page.evaluate(`(() => {
+    const pop = document.querySelector('.dsc-popover');
+    const rows = pop.querySelectorAll('ul.dsc-scroll > li');
+    return rows[${SHOWCASE.directoryRows - 1}].getBoundingClientRect().bottom - pop.getBoundingClientRect().top + parseFloat(getComputedStyle(pop).paddingBottom);
+  })()`);
+  const list = await grab(page, ['.dsc-popover'], PANEL);
+  list.crop = { sx: 0, sy: 0, sw: list.width, sh: list.margin + list.snap.y + cut + list.margin }; // 裁口下面照旧留一圈边（各块四边的 margin 一致），组版时裁掉。
+  // 3b) 调用卡：与 tool-cards 配图同一场景，只挂第一张（运行中）；时间线面板底的宽度改成与浮层相同，两块才同宽、同倍率。
+  await mountCallCard(page, lang, list.width - PANEL * 2);
+  await page.evaluate('window.__shot.still(1800)');
+  const call = await grab(page, ['#toolstack'], PANEL);
+
+  // 两块同一倍率：本体高度之和缩到 (band - 10)，整列正好贴满水平带；投影留的边跟着一起缩。
+  const scale = (band - SHOWCASE.columnGap) / ((call.height - PANEL * 2) + cut);
+  const margin = PANEL * scale;
+  // 把主角的左上角（不含投影的边）摆到画布的 (side, top)：snap 是主角在截图里偏离整数像素的量，这里扣回去。
+  // 画出去的大小按裁剪后的矩形算（没裁的就是整张截图）。
+  const place = (part, top) => ({ ...part, margin, x: side - margin - part.snap.x * scale, y: top - (PANEL + part.snap.y) * scale, width: (part.crop ? part.crop.sw : part.width) * scale, height: (part.crop ? part.crop.sh : part.height) * scale });
+  const listTop = stripTop - SHOWCASE.gap - cut * scale; // 列的底边与模型面板的底边齐平
+  parts.push(place(call, SHOWCASE.top), { ...place(list, listTop), round: { x: side, y: listTop, width: (list.width - PANEL * 2) * scale, height: cut * scale, radius: SHOWCASE.cropRadius } });
 
   // 量的是主角本身（不含投影留的边）：投影出画布无妨，主角不能出画布，左边一列也不能压到面板上。
-  const [stripPart, pickerPart, pillPart] = parts;
-  if (pillPart.x + pillPart.width - pillPart.margin > pickerPart.x + pickerPart.margin) throw new Error('showcase: the permission column overlaps the model picker');
+  const [stripPart, pickerPart, callPart, listPart] = parts;
+  if ([callPart, listPart].some((part) => part.x + part.width - part.margin > pickerPart.x + pickerPart.margin)) throw new Error('showcase: the subagent column overlaps the model picker');
   if (parts.some((part) => part.x + part.margin < 0 || part.y + part.margin < 0 || part.x + part.width - part.margin > SHOWCASE.width || part.y + part.height - part.margin > SHOWCASE.height)) throw new Error('showcase: a part falls off the canvas: ' + JSON.stringify(parts.map(({ url, ...rest }) => rest)));
   const url = await page.evaluate(COMPOSE + '(' + q({ width: SHOWCASE.width, height: SHOWCASE.height, scale: SCALE, parts }) + ')');
+  // 各块主角在画布上的位置（x×y×宽×高），出图时核对版面用。
+  const r1 = (n) => Math.round(n * 10) / 10;
+  const boxes = [
+    ['strip', side, stripTop, strip.width - STRIP * 2, strip.height - STRIP * 2],
+    ['picker', pickerRight - (picker.width - PANEL * 2), stripTop - SHOWCASE.gap - (picker.height - PANEL * 2), picker.width - PANEL * 2, picker.height - PANEL * 2],
+    ['call card', side, SHOWCASE.top, (call.width - PANEL * 2) * scale, (call.height - PANEL * 2) * scale],
+    ['directory', side, listTop, (list.width - PANEL * 2) * scale, cut * scale],
+  ];
+  console.log('showcase ' + lang + '  column scale ' + r1(scale * 1000) / 1000 + '  ' + boxes.map(([name, ...box]) => name + ' ' + box.map(r1).join('×')).join('  '));
   return writePreview(lang === 'en' ? 'preview.svg' : 'preview.zh.svg', url);
 }
 
@@ -277,6 +387,51 @@ async function showcase(page, lang) {
 async function mountComposer(page, spec, state, model) {
   await page.evaluate(`(() => { window.__h.reset(${q(state)}); window.__h.model(${q(model)}); window.__h.composerSpec = ${q(spec)}; window.__h.mount('composer'); })()`);
   await sleep(250);
+}
+
+/** 市场展示图用：把子智能体目录点开（与 directoryShot() 同一场景、同一份名册），浮层停在目录视图上。 */
+async function openDirectory(page, lang) {
+  await page.evaluate(`window.__h.lang = ${q(lang)}; window.__scenario(${q({ running: true, agents: DIRECTORY })})`);
+  // 与 directoryShot() 一样把 debugger 的耗时改写成 96 秒：那一行最宽，浮层的宽度是它定的。
+  await page.evaluate(`(() => {
+    const sessions = window.__fx.agents(${q(DIRECTORY)}).sessions;
+    const timing = sessions.byId.b5.projectionValues.subagentTiming;
+    timing.active.since = Date.now() - 96000;
+    timing.active.through = timing.active.since;
+    window.__h.set({ sessions });
+  })()`);
+  await page.evaluate("window.__h.composerSpec = { dock: true, card: false }; window.__h.mount('composer')");
+  await sleep(300);
+  await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+  await sleep(350);
+  // 与 directoryShot() 一样：只有 scout 底下还有一层（收着），其余标成叶子，行首不出展开箭头。
+  await page.evaluate(`(() => {
+    const direct = window.__fx.agents(${q(DIRECTORY)}).sessions;
+    const projections = { s1: direct.projectionsBySession.s1 };
+    for (const agent of ${q(DIRECTORY)}) projections[agent.id] = { values: { subagentCatalog: agent.id === 'b2' ? [{ id: 'n1', label: 'linker', mode: 'continuable' }, { id: 'n2', label: 'reader', mode: 'one-shot' }] : [] } };
+    window.__h.set({ sessions: { projectionsBySession: projections, byId: direct.byId } });
+  })()`);
+  await sleep(200);
+  await page.evaluate("document.querySelector('.dsc-popover [data-dsc-directory=subagents]').click()");
+  await sleep(350);
+}
+
+/** 市场展示图用：tools 场景只挂一张运行中的调用卡（与 toolCards() 同一套数据），外面那块时间线面板底的宽度改成 width。 */
+async function mountCallCard(page, lang, width) {
+  const card = { id: REVIEWER.id, name: REVIEWER.label, title: lang === 'en' ? CALL_TITLE_EN : REVIEWER.title, state: 'running', seconds: 48 };
+  await page.evaluate(`window.__h.lang = ${q(lang)}; (() => {
+    const card = ${q(card)};
+    const catalog = [{ id: card.id, label: card.name, mode: 'continuable', name: card.name, createdAt: ${FIXED} - 60000 }];
+    const byId = { [card.id]: { running: true, title: card.title, projectionValues: { subagentTiming: { settledMs: 0, active: { since: ${FIXED} - card.seconds * 1000, through: ${FIXED} - card.seconds * 1000 }, lastTurnCompleted: undefined } } } };
+    window.__h.reset({ sessions: { projectionsBySession: { s1: { values: { subagentCatalog: catalog } } }, byId }, statuses: new Map([['s1', { running: true }], [card.id, { running: true }]]) });
+    window.__h.cards = [{ phase: 'result', block: { args: { text: (key) => ({ name: card.name, description: card.title, prompt: '按清单逐项过一遍，把问题列成表。' })[key] }, meta: { kind: 'activation', name: card.name } } }];
+    // 面板底的宽度走样式表：mount 之后 React 要到下一拍才画出 #toolstack，同一步里改元素改不到。
+    let style = document.getElementById('__shot-toolwidth');
+    if (!style) { style = document.createElement('style'); style.id = '__shot-toolwidth'; document.head.appendChild(style); }
+    style.textContent = '#toolstack{width:${width}px}';
+    window.__h.mount('tools');
+  })()`);
+  await sleep(400);
 }
 
 // ---- 各张图 ----
@@ -321,17 +476,19 @@ async function quota(page, theme) {
   await shoot(page, 'quota-ring-' + theme, ['#composer', '.dsc-popover'], theme);
 }
 
-/** 胶囊 + 浮层：只留 dock 行，点开活动胶囊。timing：{ 子智能体 id: 秒 } 改写耗时（fixture 里运行中一律 5 秒、已完成一律 42 秒）。 */
+/** 胶囊 + 浮层：只留 dock 行，点开活动胶囊。timing：{ 子智能体 id: 秒 } 改写耗时（fixture 里运行中一律 5 秒、已完成一律 42 秒）。
+ *  models：{ 子智能体 id: 路由 } 给子会话补 modelSelection 投影——名册 / 目录行上显示「模型名 · 档位」（见 MODELS）。 */
 async function capsule(page, name, spec, options = {}) {
   await page.evaluate("window.__shot.theme('light')");
   await page.evaluate(`window.__scenario(${q(spec)})`);
-  if (options.timing) {
+  if (options.timing || options.models) {
     await page.evaluate(`(() => {
       const sessions = window.__fx.agents(${q(spec.agents)}).sessions;
-      for (const [id, seconds] of Object.entries(${q(options.timing)})) {
+      for (const [id, seconds] of Object.entries(${q(options.timing || {})})) {
         const timing = sessions.byId[id].projectionValues.subagentTiming;
         if (timing.active) { timing.active.since = Date.now() - seconds * 1000; timing.active.through = timing.active.since; } else timing.settledMs = seconds * 1000;
       }
+      for (const [id, route] of Object.entries(${q(options.models || {})})) sessions.projectionsBySession[id] = { values: { modelSelection: { next: route, lastUsed: null } } };
       window.__h.set({ sessions });
     })()`);
   }
@@ -368,7 +525,8 @@ async function directoryShot(page) {
         await page.evaluate(`(() => {
           const direct = window.__fx.agents(${q(list)}).sessions;
           const projections = { s1: direct.projectionsBySession.s1 };
-          for (const agent of ${q(list)}) projections[agent.id] = { values: { subagentCatalog: agent.id === 'b2' ? [{ id: 'n1', label: 'linker', mode: 'continuable' }, { id: 'n2', label: 'reader', mode: 'one-shot' }] : [] } };
+          const models = ${q(MODELS)};
+          for (const agent of ${q(list)}) projections[agent.id] = { values: Object.assign({ subagentCatalog: agent.id === 'b2' ? [{ id: 'n1', label: 'linker', mode: 'continuable' }, { id: 'n2', label: 'reader', mode: 'one-shot' }] : [] }, models[agent.id] ? { modelSelection: { next: models[agent.id], lastUsed: null } } : {}) };
           window.__h.set({ sessions: { projectionsBySession: projections, byId: direct.byId } });
         })()`);
         await sleep(200);
@@ -434,8 +592,9 @@ async function permModes(page, theme) {
   }
   if (['capsule', 'tool-cards'].some(wanted)) {
     await withPage(async (page) => {
-      if (wanted('capsule-live')) await capsule(page, 'capsule-live', { running: true, agents: [{ ...REVIEWER, running: true }, { ...TESTER, running: true }], commands: [{ ...COMMAND, running: true }] }, { timing: { a1: 72, a2: 48 } });
-      if (wanted('capsule-summary')) await capsule(page, 'capsule-summary', { running: false, agents: [{ ...REVIEWER, done: true }, { ...TESTER, done: true }], commands: [{ ...COMMAND, running: false }] }, { timing: { a1: 75, a2: 42 } });
+      await directory(page); // 模型目录：名册 / 目录行上的模型标签靠它把型号 id 翻成显示名
+      if (wanted('capsule-live')) await capsule(page, 'capsule-live', { running: true, agents: [{ ...REVIEWER, running: true }, { ...TESTER, running: true }], commands: [{ ...COMMAND, running: true }] }, { timing: { a1: 72, a2: 48 }, models: MODELS });
+      if (wanted('capsule-summary')) await capsule(page, 'capsule-summary', { running: false, agents: [{ ...REVIEWER, done: true }, { ...TESTER, done: true }], commands: [{ ...COMMAND, running: false }] }, { timing: { a1: 75, a2: 42 }, models: MODELS });
       if (wanted('capsule-directory')) await directoryShot(page);
       if (wanted('tool-cards')) await toolCards(page);
     });
