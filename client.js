@@ -444,17 +444,15 @@
     '.dsc-effort-pill[disabled]{opacity:.55;cursor:default}',
     '.dsc-modelpop-note{padding:6px 8px;color:var(--dsw-alias-label-tertiary);font-size:12px}',
     '.dsc-modelpop-error{flex:none;margin-top:4px;padding:5px 8px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px}',
-    // 触发器里的档位名占固定宽度：所有档位名叠在同一个网格格子里（其余的不可见），宽度 = 最宽的那个档位名。
-    // 宿主把触发器钉在发送按钮左边（贴右）：宽度一变，盒子的左沿就动，模型名和档位名会一起横跳几像素——
-    // 定宽之后换档位时触发器一个像素都不动。
-    // 富余的宽度落在档位名左侧：「档位名 ⌄」始终紧挨着，看起来是一组。
-    '.dsc-modelseat-effort{flex:none;display:inline-grid;justify-items:end;color:var(--dsw-alias-label-tertiary);font-size:12px}',
-    '.dsc-modelseat-effort>span{grid-area:1/1}',
-    '.dsc-modelseat-effort-ghost{visibility:hidden}',
+    // 触发器里的档位名紧跟模型名，不占固定宽度（用户反馈：定宽槽在「GLM-5.4」和「Max」之间空出一大截）。
+    // 代价是换档位时触发器宽度会变：宿主把它钉在发送按钮左边（贴右），宽度一变左沿就动。
+    // 用一次 FLIP 过渡（见 ModelSeat）让宽度平滑变化，贴在左边的额度圆环跟着滑动而不是跳。
+    '.dsc-modelseat-effort{flex:none;color:var(--dsw-alias-label-tertiary);font-size:12px;white-space:nowrap}',
     // 座位根节点是横排：[额度圆环] [触发器]（浮层 portal 到 body，不占位）。根节点可收缩，长模型名在触发器里省略。
     '.dsc-modelseat{display:flex;align-items:center;gap:2px;min-width:0;max-width:100%}',
     // 裸文本模型触发器：无边框无底色无图标，只有「模型名 档位 ⌄」，悬停微底色。
-    '.dsc-modeltrigger{box-sizing:border-box;display:flex;flex:0 1 auto;align-items:center;gap:6px;min-width:0;max-width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;text-align:left;cursor:pointer}',
+    // overflow:hidden：换档位的宽度过渡动画期间，内容不越出正在变宽的盒子。
+    '.dsc-modeltrigger{box-sizing:border-box;display:flex;flex:0 1 auto;align-items:center;gap:6px;min-width:0;max-width:100%;min-height:28px;margin:0;padding:3px 8px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;line-height:19px;text-align:left;white-space:nowrap;overflow:hidden;cursor:pointer}',
     '.dsc-modeltrigger[disabled]{opacity:.55;cursor:default}',
     '@media(hover:hover){.dsc-modeltrigger:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}}',
     '.dsc-modeltrigger:focus-visible{outline:1.5px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
@@ -2611,8 +2609,6 @@
           ...(reasoning.defaultEffort === undefined ? [{ key: 'provider-default', effort: undefined, label: t('model.providerDefault') }] : []),
           ...reasoning.efforts.map((level) => ({ key: level.id, effort: level.id, label: level.name })),
         ];
-        // 触发器里档位名的占位集合：这一模型的所有档位名 + 当前显示的那个（兜底文案、保留下来的档位名可能不在列表里）。
-        const effortGhostLabels = effortName ? Array.from(new Set([...effortPills.map((pill) => pill.label), effortName])) : [];
         const totalModels = state.groups.reduce((sum, group) => sum + group.models.length, 0);
         const baseEffortIndex = Math.max(0, effortPills.findIndex((pill) => pill.effort === effectiveEffort));
         const effIndex = pendingEffort ?? baseEffortIndex;
@@ -2640,6 +2636,23 @@
             setSwitchToast({ key: Date.now(), text: t('model.switched', { from: previous, to: currentModelLabel }) });
           }
         }, [currentModelLabel, t]);
+        // 档位名紧跟模型名 → 换档位时触发器宽度会变，贴在左边的额度圆环会横跳。这里做一次 FLIP：
+        // 每次提交后记下触发器的宽度；档位名变了，就从上一帧的宽度平滑过渡到当前宽度。
+        // 模型名变化不在此列（那本来就是另一次切换）；系统「减少动效」时直接落位。
+        const trigWidth = useRef(null);
+        const prevEffortName = useRef(effortName);
+        useLayoutEffect(() => {
+          const el = anchorRef.current;
+          if (!el) return;
+          const to = el.getBoundingClientRect().width;
+          const from = trigWidth.current;
+          trigWidth.current = to;
+          const changed = prevEffortName.current !== effortName;
+          prevEffortName.current = effortName;
+          if (!changed || from === null || Math.abs(from - to) < 1) return;
+          if (typeof el.animate !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+          el.animate([{ width: from + 'px' }, { width: to + 'px' }], { duration: 180, easing: 'cubic-bezier(.22,.61,.36,1)' });
+        });
         const dragTo = (index) => {
           clearTimeout(pendingTimer.current);
           setPendingEffort(index);
@@ -2739,12 +2752,8 @@
             },
             h('span', { key: 'label', className: 'dsc-mrow-name' },
               currentModel && current ? renderName(activeGroup && activeGroup.id === current.provider ? activeGroup : { id: current.provider, name: current.provider, models: [] }, currentModel, 'trigger', true) : modelLabel),
-            // 档位名占固定宽度（所有档位名里最宽的那个）：换档位不改变触发器的几何。
-            effortName
-              ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' },
-                effortGhostLabels.map((label) => h('span', { key: 'ghost:' + label, className: 'dsc-modelseat-effort-ghost', 'aria-hidden': true }, label)),
-                h('span', { key: 'now' }, effortName))
-              : null,
+            // 档位名紧跟模型名；换档位时的宽度过渡见上方的 FLIP。
+            effortName ? h('span', { key: 'effort', className: 'dsc-modelseat-effort' }, effortName) : null,
             // 字形槽定宽：提交期间的 spinner 与 chevron 互换不改变触发器宽度。
             h('span', { key: 'glyph', className: 'dsc-trigger-glyph' }, busy ? todoGlyph('in_progress') : ICON.chevronDown()),
           ),

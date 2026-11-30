@@ -128,9 +128,12 @@ const { motion } = require('./motion.cjs');
     await page.evaluate("window.__modelSelectOrder = 'clear-first'");
     const narrow = await sample("const row = document.querySelectorAll('.dsc-popover [role=radio]')[0]; row.focus(); row.click();");
     still('model switch back (shorter name), receipt before projection: popover stays put, no row dims, focus stays on the row', narrow, (m) => rigid(m) && rightAnchored(m) && keptRow(m));
-    // 切换档位（Max → High）：滑杆上按一次方向键。档位名占固定宽度 → 触发器整体一个像素都不动。
+    // 切换档位（Max → High）：滑杆上按一次方向键。档位名紧跟模型名（不再占固定宽度）：触发器贴右、高度不变，
+    // 宽度随文字变化并有过渡；浮层与行照旧纹丝不动。
     const effort = await sample("window.__h.pressRange('.dsc-popover .dsc-slider-range', 3)");
-    still('effort switch (Max → High): popover stays put, no row dims, trigger geometry unchanged', effort, (m) => rigid(m) && rightAnchored(m) && m.trigWidth.min === m.trigWidth.max && m.trigLeft.min === m.trigLeft.max);
+    still('effort switch (Max → High): popover stays put, no row dims, trigger stays right-anchored while its width follows the label', effort, (m) => rigid(m) && rightAnchored(m));
+    const hug = await page.evaluate("(() => { const n = document.querySelector('#model .dsc-mrow-name').getBoundingClientRect(); const e = document.querySelector('#model .dsc-modelseat-effort'); const r = e.getBoundingClientRect(); return { gap: r.left - n.right, ghost: Boolean(document.querySelector('.dsc-modelseat-effort-ghost')), text: e.textContent }; })()");
+    check('the effort label hugs the model name (6px gap, no reserved width)', !hug.ghost && hug.text === 'High' && hug.gap >= 5 && hug.gap <= 7, hug);
     const effortCalls = await page.evaluate('window.__h.calls.model.slice(-3)');
     check('effort switch submits the new level for the current model', JSON.stringify(effortCalls[2]) === JSON.stringify({ provider: 'deepseek-official', model: 'glm-5.4', reasoningEffort: 'high' }), effortCalls);
     // 真机根因（用户截图）：切换后宿主会后台重拉模型列表（status='loading'，列表还在），面板顶上多出
