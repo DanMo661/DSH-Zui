@@ -107,6 +107,7 @@ dsh plugin --profile desktop add github:DanMo661/DSH-Zui
 
 - 在 DeepSeek Harness 0.2.2-rc.5（Desktop，Windows）上开发并实测。
 - 额度圆环只在 GLM Coding Plan 下出现，圆环上显示的是 5 小时窗口的用量。
+- 额度圆环会在本机读取 GLM Coding Plan 的 API Key，只用于向智谱官方接口查询用量，不会发往别处。
 
 ## 许可与致谢
 

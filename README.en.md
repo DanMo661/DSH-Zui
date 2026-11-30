@@ -107,6 +107,7 @@ After installing, **restart DSH** and reload the page. Once uninstalled or disab
 
 - Built and tested on DeepSeek Harness 0.2.2-rc.5 (Desktop, Windows).
 - The quota ring appears only with a GLM Coding Plan, and the ring shows the usage of the 5-hour window.
+- The quota ring reads your GLM Coding Plan API key on this machine and uses it only to query the official usage endpoint; it is not sent anywhere else.
 
 ## License and credits
 
