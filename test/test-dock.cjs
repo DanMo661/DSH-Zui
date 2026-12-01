@@ -433,6 +433,110 @@ async function suite1() {
     await page.evaluate('window.__scenario({ running: true })');
     await sleep(340);
 
+    // S26b 停止请求抛错：不立刻判失败，400ms 后原样再调一次，第二次还失败才提示（带原因）并打一条 warn。
+    // 故障注入挂在组件拿到的宿主入口上（actions.stopSubagent / jobs 服务的 kill）：harness 没有这两个的注入口，
+    // 从按钮沿 React fiber 向上找到持有它的那层 props。console.warn 在页面里拦下来计数。
+    await page.evaluate(`
+      window.__hostProps = function (el, pick) {
+        const key = Object.keys(el).find((name) => name.startsWith('__reactFiber$'));
+        for (let fiber = el[key]; fiber; fiber = fiber.return) {
+          if (pick(fiber.memoizedProps)) return fiber.memoizedProps;
+        }
+        return null;
+      };
+      window.__warns = [];
+      window.__realWarn = console.warn;
+      console.warn = function () { window.__warns.push(Array.from(arguments).map((arg) => (arg instanceof Error ? 'Error: ' + arg.message : String(arg)))); };
+      window.__stopView = function () {
+        const sub = document.querySelector('.dsc-popover .dsc-item .dsc-sub');
+        return sub ? { text: sub.textContent, title: sub.getAttribute('title'), error: sub.classList.contains('dsc-sub--error'), busy: document.querySelector('.dsc-popover .dsc-stop').getAttribute('aria-busy') } : null;
+      };
+    `);
+    // 第一次抛、第二次成功：400ms 内按钮保持「停止中」且不出失败提示；重试成功后也不提示、不打日志，真实的停止请求只发出一次。
+    await page.evaluate(ESCAPE);
+    await sleep(200);
+    await page.evaluate("window.__scenario({ running: true, agents: [{ id: 'r1', running: true }] })");
+    await sleep(340);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    await page.evaluate(`
+      (() => {
+        const actions = window.__hostProps(document.querySelector('.dsc-popover .dsc-stop'), (p) => p && p.actions && typeof p.actions.stopSubagent === 'function').actions;
+        const real = actions.stopSubagent;
+        window.__stopFault = { calls: [], failures: 1, errors: [Object.assign(new Error('transient: no session surface is mounted'), { code: 'E_SURFACE' })] };
+        window.__stopRestore = function () { actions.stopSubagent = real; };
+        actions.stopSubagent = function (parentId, childId) {
+          const fault = window.__stopFault;
+          fault.calls.push(childId);
+          if (fault.calls.length <= fault.failures) return Promise.reject(fault.errors[Math.min(fault.calls.length, fault.errors.length) - 1]);
+          return real.call(actions, parentId, childId);
+        };
+      })();
+    `);
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-stop').click()");
+    await sleep(130);
+    const wait1 = await page.evaluate('({ calls: window.__stopFault.calls.length, view: window.__stopView(), warns: window.__warns.length })');
+    await sleep(600);
+    const done1 = await page.evaluate("({ calls: window.__stopFault.calls.slice(), stops: window.__h.calls.session.filter((call) => call[0] === 'stop'), view: window.__stopView(), warns: window.__warns.length })");
+    check('subagent stop throws once → still busy, no failure yet; retried after 400ms, second call goes through → no failure shown, nothing logged', wait1.calls === 1 && wait1.view.busy === 'true' && !wait1.view.text.includes('停止失败') && wait1.warns === 0 && done1.calls.join() === 'r1,r1' && done1.stops.length === 1 && done1.stops[0][1] === 'r1' && !done1.view.text.includes('停止失败') && done1.view.error === false && done1.warns === 0, { wait1, done1 });
+
+    // S26c 两次都抛：副标题换成「停止失败：原因」、title 放完整原因。原因取最后一次的错误（有 code 取 code，没有取 message），
+    // 只留第一行、最多 60 个字符；warn 只打一条，且带完整的错误。
+    await page.evaluate(ESCAPE);
+    await sleep(200);
+    await page.evaluate("window.__scenario({ running: true, agents: [{ id: 'r2', running: true }] })");
+    await sleep(340);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    await page.evaluate(`window.__stopFault.failures = 2; window.__stopFault.calls = []; window.__stopFault.errors = [Object.assign(new Error('first attempt: must not be shown'), { code: 'E_FIRST' }), new Error('boom '.repeat(15) + '\\nsecond line is dropped')]; window.__warns.length = 0;`);
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-stop').click()");
+    await sleep(130);
+    const wait2 = await page.evaluate('({ calls: window.__stopFault.calls.length, text: window.__stopView().text })');
+    await sleep(600);
+    const done2 = await page.evaluate('({ calls: window.__stopFault.calls.slice(), view: window.__stopView(), warns: window.__warns.slice() })');
+    const line = 'boom '.repeat(12);
+    check('subagent stop throws twice → retried once, then the subtitle reads 停止失败：<first line of the last error, 60 chars at most>, title carries the reason, exactly one warn with the whole error', wait2.calls === 1 && !wait2.text.includes('停止失败') && done2.calls.join() === 'r2,r2' && done2.view.text === '停止失败：' + line && done2.view.title === line && done2.view.error === true && done2.warns.length === 1 && done2.warns[0][0] === '[dsh-zui] stop failed' && done2.warns[0][1].includes('second line is dropped'), { wait2, done2 });
+
+    // S26d 后台任务走同一个 hook（两击确认后才会发请求）：两次都抛 → 副标题带原因（这里错误有 code，取 code）。
+    await page.evaluate(ESCAPE);
+    await sleep(200);
+    await page.evaluate("window.__scenario({ running: true, jobs: [{ id: 'kj1', status: 'running', label: 'sleep 100' }] })");
+    await sleep(340);
+    await page.evaluate("window.__h.click('#dock .dsc-capsule')");
+    await sleep(250);
+    await page.evaluate(`
+      (() => {
+        const service = window.__hostProps(document.querySelector('.dsc-popover .dsc-stop'), (p) => p && p.service && typeof p.service.kill === 'function').service;
+        const real = service.kill;
+        window.__killRestore = function () { service.kill = real; };
+        window.__killFault = { calls: 0, mode: 'reject' };
+        window.__warns.length = 0;
+        service.kill = function () {
+          const fault = window.__killFault;
+          fault.calls += 1;
+          return fault.mode === 'reject' ? Promise.reject(Object.assign(new Error('job already finished'), { code: 'E_JOB_GONE' })) : Promise.resolve({ ok: false });
+        };
+      })();
+    `);
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-stop').click()");
+    await sleep(60);
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-stop').click()");
+    await sleep(600);
+    const killed = await page.evaluate('({ calls: window.__killFault.calls, view: window.__stopView(), real: window.__h.calls.job.length, warns: window.__warns.slice() })');
+    check('job stop throws twice → retried once, then the subtitle reads 停止失败：E_JOB_GONE with the code as title; one more warn', killed.calls === 2 && killed.view.text === '停止失败：E_JOB_GONE' && killed.view.title === 'E_JOB_GONE' && killed.view.error === true && killed.real === 0 && killed.warns.length === 1 && killed.warns[0][0] === '[dsh-zui] stop failed', killed);
+    // 对方只是回了个否（{ ok:false }，没抛错）：不重试、不打日志，提示退回不带原因的「停止失败」。
+    await page.evaluate("window.__killFault.mode = 'refuse'; document.querySelector('.dsc-popover .dsc-stop').click()");
+    await sleep(60);
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-stop').click()");
+    await sleep(150);
+    const refused = await page.evaluate('({ calls: window.__killFault.calls, view: window.__stopView(), warns: window.__warns.length })');
+    check('job stop merely refused ({ ok: false }, nothing thrown) → no retry, plain 停止失败, nothing logged', refused.calls === 3 && refused.view.text === '停止失败' && !refused.view.title.includes('停止失败') && refused.warns === 1, refused);
+    await page.evaluate('window.__killRestore(); window.__stopRestore(); console.warn = window.__realWarn;');
+    await page.evaluate(ESCAPE);
+    await sleep(150);
+    await page.evaluate('window.__scenario({ running: true })');
+    await sleep(340);
+
     // S27 窗口变窄：冻结的水平位置也要夹回视口内。
     await page.evaluate("window.__scenario({ running: true, jobs: [{ id: 'bg7', status: 'running', label: 'sleep 100' }] })");
     await sleep(400);

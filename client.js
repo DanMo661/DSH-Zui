@@ -61,6 +61,8 @@
   const FEEDBACK_MS = 3000;
   /** 停止请求成功后，按钮最多保持「停止中」这么久。 */
   const STOP_WAIT_MS = 10000;
+  /** 停止请求抛错后，隔这么久原样再调一次；第二次还抛才判失败。 */
+  const STOP_RETRY_MS = 400;
   /** 错误边界捕获后，隔这么久自动重试真实 UI（每次崩溃后都重试，不设闩）。 */
   const RECOVERY_MS = 8000;
   const EMPTY = [];
@@ -95,6 +97,7 @@
       'agent.openFor': '打开子智能体会话：{name}',
       'agent.stop': '停止',
       'agent.stopFailed': '停止失败',
+      'agent.stopFailedReason': '停止失败：{reason}',
       'agent.openFailed': '无法打开子会话',
       'mode.one-shot': '一次性',
       'mode.continuable': '可续接',
@@ -122,6 +125,7 @@
       'job.stop': '停止',
       'job.confirmStop': '确认停止',
       'job.stopFailed': '停止失败',
+      'job.stopFailedReason': '停止失败：{reason}',
       'workflow.running': '运行中',
       'workflow.completed': '已完成',
       'workflow.cancelled': '已取消',
@@ -194,6 +198,7 @@
       'agent.openFor': 'Open subagent session: {name}',
       'agent.stop': 'Stop',
       'agent.stopFailed': 'Stop failed',
+      'agent.stopFailedReason': 'Stop failed: {reason}',
       'agent.openFailed': 'Could not open the subagent session',
       'mode.one-shot': 'one-shot',
       'mode.continuable': 'continuable',
@@ -221,6 +226,7 @@
       'job.stop': 'Stop',
       'job.confirmStop': 'Confirm stop',
       'job.stopFailed': 'Stop failed',
+      'job.stopFailedReason': 'Stop failed: {reason}',
       'workflow.running': 'Running',
       'workflow.completed': 'Completed',
       'workflow.cancelled': 'Cancelled',
@@ -1913,13 +1919,26 @@
         );
       }
 
+      /** 停止失败的原因（给用户看的一行）：优先 `error.code`，其次 `error.message`，都没有记 unknown；只留第一行、最多 60 个字符。 */
+      function stopFailureReason(error) {
+        const raw = typeof error === 'object' && error !== null ? error.code ?? error.message : error;
+        const line = String(raw ?? '')
+          .split('\n', 1)[0]
+          .trim()
+          .slice(0, 60);
+        return line || 'unknown';
+      }
+
       /**
        * 调用一次停止并汇报结果；失败时短暂提示。
        * 请求成功后按钮保持「停止中」：目标确实停下（`settled`）时复位，最多等 `STOP_WAIT_MS`。
+       * 请求抛错不急着判失败：隔 `STOP_RETRY_MS` 原样再调一次，第二次还失败才算失败，并打一条 warn。
+       * 返回 `[busy, failed, reason, run]`：`reason` 是最终失败的原因；没失败、或对方只是回了个否而没抛错时为空串。
        */
       function useStopAction(stop, failedFlag, settled) {
         const [busy, setBusy] = useState(false);
         const [failed, setFailed] = failedFlag;
+        const [reason, setReason] = useState('');
         const inFlight = useRef(false);
         const timer = useRef(undefined);
         useEffect(() => {
@@ -1937,11 +1956,22 @@
           inFlight.current = true;
           setBusy(true);
           setFailed(false);
+          setReason('');
           let ok = false;
+          let failure = null;
           try {
             ok = Boolean(await stop(...args));
           } catch (error) {
-            ok = false;
+            failure = error;
+            // 重试的等待也挂在 timer 上：行卸载时一并清掉，等待中的 run 就此停住，不会在卸载后补发请求。
+            await new Promise((resolve) => {
+              timer.current = setTimeout(resolve, STOP_RETRY_MS);
+            });
+            try {
+              ok = Boolean(await stop(...args));
+            } catch (again) {
+              failure = again;
+            }
           }
           inFlight.current = false;
           if (ok) {
@@ -1951,8 +1981,10 @@
           }
           setBusy(false);
           setFailed(true);
+          setReason(failure === null ? '' : stopFailureReason(failure));
+          if (failure !== null) console.warn('[dsh-zui] stop failed', failure);
         };
-        return [busy, failed, run];
+        return [busy, failed, reason, run];
       }
 
       /** 造一个「当前会话的模型目录」hook（与 composer 的模型选择器共用同一份快照），用来把子智能体投影里的原始 id 翻成显示名。
@@ -2023,7 +2055,7 @@
 
       function AgentRow({ agent, now, onOpen, onStop, model, t }) {
         const failedFlag = useTransientFlag(FEEDBACK_MS);
-        const [stopping, failed, runStop] = useStopAction(
+        const [stopping, failed, reason, runStop] = useStopAction(
           async (id) => {
             const result = await onStop(id);
             return Boolean(result && result.ok !== false);
@@ -2036,6 +2068,8 @@
         const elapsed = elapsedOf(agent.timing, agent.running, now);
         const detail = agent.title && agent.title !== agent.label ? agent.title : undefined;
         const sub = [detail, modeLabel(agent, t), stateLabel(agent, t), elapsed === undefined ? null : formatDuration(elapsed, t)].filter(Boolean).join(' · ');
+        // 停止失败：副标题换成带原因的一行（原因取不到时退回不带原因的说法），title 放完整原因。
+        const note = failed ? (reason ? t('agent.stopFailedReason', { reason }) : t('agent.stopFailed')) : sub;
         return h(
           'li',
           { className: cls('dsc-item', canOpen && 'dsc-item--clickable'), 'data-state': agent.state },
@@ -2045,7 +2079,7 @@
               'span',
               { key: 'main', className: 'dsc-main' },
               h(TitleLine, { key: 'title', label: agent.label, model }),
-              h('span', { className: cls('dsc-sub', failed && 'dsc-sub--error'), title: sub }, failed ? t('agent.stopFailed') : sub),
+              h('span', { className: cls('dsc-sub', failed && 'dsc-sub--error'), title: failed && reason ? reason : sub }, note),
             ),
           canStop ? h(StopButton, { key: 'stop', armed: false, busy: stopping, label: t('agent.stop'), confirmLabel: t('agent.stop'), onStop: () => runStop(agent.id) }) : null,
         );
@@ -2056,7 +2090,7 @@
         const failedFlag = useTransientFlag(FEEDBACK_MS);
         const [armed, setArmed] = armedFlag;
         const live = isLiveJob(job);
-        const [stopping, failed, runStop] = useStopAction(
+        const [stopping, failed, reason, runStop] = useStopAction(
           async () => {
             const result = await service.kill(sessionId, String(job.id));
             return typeof result === 'object' && result !== null ? result.ok !== false : Boolean(result);
@@ -2076,6 +2110,8 @@
           setArmed(false);
           runStop();
         };
+        // 停止失败：副标题换成带原因的一行（原因取不到时退回不带原因的说法），title 放完整原因。
+        const note = failed ? (reason ? t('job.stopFailedReason', { reason }) : t('job.stopFailed')) : sub;
         return h(
           'li',
           { className: 'dsc-item', 'data-state': job.status },
@@ -2084,7 +2120,7 @@
             'span',
             { key: 'main', className: 'dsc-main' },
             h('span', { className: 'dsc-title', title: job.label }, job.label),
-            h('span', { className: cls('dsc-sub', failed && 'dsc-sub--error'), title: sub }, failed ? t('job.stopFailed') : sub),
+            h('span', { className: cls('dsc-sub', failed && 'dsc-sub--error'), title: failed && reason ? reason : sub }, note),
           ),
           canKill ? h(StopButton, { key: 'stop', armed, busy: stopping, label: t('job.stop'), confirmLabel: t('job.confirmStop'), onStop: handleStop }) : null,
         );
