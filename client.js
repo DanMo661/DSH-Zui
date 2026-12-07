@@ -82,6 +82,7 @@
       'activity.failed': '失败',
       'activity.title': '智能体活动',
       'activity.aria': '智能体活动：{label} {count}',
+      'activity.ariaTotal': '智能体活动：{label} {count}，共 {total} 条',
       'activity.summaryTitle': '本轮活动总结',
       'fallback.label': '状态胶囊显示失败，正在自动重试',
       'agent.running': '运行中',
@@ -183,6 +184,7 @@
       'activity.failed': 'Failed',
       'activity.title': 'Agent activity',
       'activity.aria': 'Agent activity: {label} {count}',
+      'activity.ariaTotal': 'Agent activity: {label} {count} of {total}',
       'activity.summaryTitle': 'Turn summary',
       'fallback.label': 'Status capsules failed to render; retrying automatically',
       'agent.running': 'Running',
@@ -905,6 +907,8 @@
         let archived = false;
         let runningRuns = 0;
         const dispatchTurn = new Map();
+        // 没进目录的派发（派发即失败）也占一个名额，总数里要算上。
+        let anonymous = 0;
         for (const run of toolRuns) {
           if (!run.agent) continue;
           const childId = resolveChildId({ meta: run.meta }, run.argName || run.receiptName, sessionId, projections);
@@ -915,6 +919,7 @@
           if (run.running || !inBatch(run.turn)) continue;
           const state = run.failed ? (run.interrupted ? 'ended' : 'failed') : turnClosed(turns, run.turn) ? 'done' : 'idle';
           if (state === 'idle') continue;
+          anonymous += 1;
           agents.push({
             id: 'call:' + run.id,
             label: run.argName || run.receiptName || run.name,
@@ -947,7 +952,9 @@
         }
         for (const job of settledJobs) if (inBatch(turnAt(turns, job.startedAt))) jobs.push(job);
         if (archiveAgents.length > 0 || archiveRuns.length > 0) archived = true;
-        return { agents, runs, jobs, archiveAgents, archiveRuns, archived, runningRuns };
+        // 一共发生过多少条活动（成败都算，含还在跑的子智能体、工作流运行、后台任务），给「已完成 N / T」当分母。
+        const total = children.length + workflowRuns.length + settledJobs.length + anonymous;
+        return { agents, runs, jobs, archiveAgents, archiveRuns, archived, runningRuns, total };
       }
 
       // 结束态 → ZCode 的 ActivityResult；未知状态按「已停止」计，不默认当成功。
@@ -963,6 +970,7 @@
        * - summary 全部停下（活动一停总结就出现，不等回合收尾）：
        *             本轮有失败 →「失败 N」；
        *             否则成功数（本轮成功的 + 更早成功的子智能体与工作流）> 0 →「已完成 N」；
+       *               其中有没成功的（失败、被停、还在跑）→「已完成 N / T」，T 是活动总数，和会话头的子智能体数对得上；
        *             本轮只有被停掉的 →「已停止 N」；
        *             只剩历史目录（更早跑过的子智能体 / 工作流）→「已完成 0」，不回退成「活跃」；
        * - none    什么都没有：不画。
@@ -994,7 +1002,9 @@
         if (liveCount > 0) return { mode: 'live', label: 'activity.running', count: liveCount, avatars: running, ...turn };
         const avatars = pickAvatars(scope.agents.concat(scope.archiveAgents));
         if (failedCount > 0) return { mode: 'summary', label: 'activity.failed', count: failedCount, avatars, ...turn };
-        if (completedCount > 0) return { mode: 'summary', label: 'activity.completed', count: completedCount, avatars, ...turn };
+        // 有没成功的（失败、被停、还在跑）时带上总数：胶囊显示「已完成 N / T」，和会话头的「T 个子智能体」对得上；全都成功就不带，保持干净。
+        const total = scope.total > completedCount ? scope.total : undefined;
+        if (completedCount > 0) return { mode: 'summary', label: 'activity.completed', count: completedCount, total, avatars, ...turn };
         if (stoppedCount > 0) return { mode: 'summary', label: 'activity.stopped', count: stoppedCount, avatars, ...turn };
         // 只剩历史目录（ZCode hasHistoryEntry）：已完成 0。没有可打开的目录（仅终端历史）就不画。
         if (scope.archived && canNavigate) return { mode: 'summary', label: 'activity.completed', count: 0, avatars, ...turn };
@@ -1812,7 +1822,8 @@
         );
       }
 
-      function Capsule({ anchorRef, open, onToggle, label, title, icon, text, count, ...rest }) {
+      function Capsule({ anchorRef, open, onToggle, label, title, icon, text, count, total, ...rest }) {
+        const countText = count === undefined || count === null ? null : total === undefined || total === null ? count : count + ' / ' + total;
         return h(
           'button',
           {
@@ -1828,7 +1839,7 @@
           },
           h('span', { key: 'icon', className: 'dsc-capsule-icon' }, icon),
           h('span', { key: 'label', className: 'dsc-capsule-label' }, text),
-          count !== undefined && count !== null ? h('span', { key: 'count', className: 'dsc-capsule-count' }, count) : null,
+          countText === null ? null : h('span', { key: 'count', className: 'dsc-capsule-count' }, countText),
         );
       }
 
@@ -3511,7 +3522,8 @@
         }
 
         const label = t(activity.label);
-        const capsuleLabel = t('activity.aria', { label, count: activity.count });
+        const total = activity.total;
+        const capsuleLabel = t(total === undefined ? 'activity.aria' : 'activity.ariaTotal', { label, count: activity.count, total });
         // 外层不包盒子：出场 / 退场的动画盒由 Presence 提供（见 StatusRow）。
         return h(
           React.Fragment,
@@ -3526,6 +3538,7 @@
             icon: activity.avatars.length > 0 ? h(AvatarStack, { agents: activity.avatars }) : ICON.pulse(),
             text: label,
             count: activity.count,
+            total,
             'data-mode': mode,
           }),
           h(Popover, { key: 'popover', open, anchorRef, onClose, label: title }, body, directories),

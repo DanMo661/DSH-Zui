@@ -653,7 +653,8 @@ async function suite4() {
     await run("{ agents: [{ id: 'ok1', done: true }, { id: 'bad1', done: false }] }");
     await sleep(80);
     c = await cap();
-    check('an earlier stopped agent is not a failure any more; earlier success still counts → 已完成 1', c.label === '已完成' && c.count === '1', c);
+    // 历史里有一个被停掉的 + 一个成功的：成功数照数，并带上总数「已完成 1 / 2」，和会话头的子智能体数对得上。
+    check('an earlier stopped agent is not a failure any more; earlier success still counts → 已完成 1 / 2', c.label === '已完成' && c.count === '1 / 2' && c.aria === '智能体活动：已完成 1，共 2 条', c);
 
     // S35 只剩历史目录：更早的子智能体全被停掉、没有成功 → 已完成 0，浮层只有目录。
     await run("{ agents: [{ id: 'bad1', done: false }] }");
