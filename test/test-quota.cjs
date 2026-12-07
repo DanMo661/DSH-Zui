@@ -280,27 +280,30 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
       check(`5-hour ${fivePct}% / weekly ${weekPct}% → outer ${outer}, inner ${inner}: neither ring borrows the other’s colour, the number follows the 5-hour tone only`, ring && ring.outer.stroke === outer && ring.inner.stroke === inner && ring.numColor === (fivePct >= 60 ? outer : SECONDARY), ring && { outer: ring.outer.stroke, inner: ring.inner.stroke, numColor: ring.numColor });
     }
 
-    // ---- 水润质感（照 A2）：弧底下加宽的柔光、起笔渐隐的白、外缘一道细高光线；轨道染同色淡底。两环各一份，外环的绿要压得住 ----
+    // ---- 水润质感（照 A2）：弧底下加宽的柔光、起笔渐隐的白、外缘一道细高光线；轨道染同色淡底。两环同一份参数，只差色相 ----
     await boot(page, { primary: ok([five(34), weekly(12)]) });
     ring = await ringOf(page);
-    const sameGlow = (side, color, opacity) => side.glow && near(Number(side.glow.width), 4.5) && side.glow.opacity === opacity && side.glow.stroke === color && near(side.glow.offset, side.dashoffset);
+    const sameGlow = (side, color) => side.glow && near(Number(side.glow.width), 4.5) && side.glow.opacity === '0.2' && side.glow.stroke === color && near(side.glow.offset, side.dashoffset);
     const sameShine = (side, radius) => side.shine && near(Number(side.shine.r), radius, 1e-6) && near(Number(side.shine.width), 0.9, 1e-6) && side.shine.opacity === '0.28' && side.shine.stroke === WHITE && near(side.shine.offset, side.dashoffset);
     check(
-      'every arc carries the aqua finish. Outer ring (deeper so the green holds): track at .24, glow 1.5 wider at .2, a white highlight fading .18 → 0 over the first 40° only. Inner ring as in A2: track at .18, glow at .16, highlight .35 → 0 over the first 60°. Both: a 0.3-stroke-wide shine at .28 hugging the outer edge — glow and shine exactly as long as the arc',
-      ring && ring.outer.track.opacity === '0.24' && sameGlow(ring.outer, GREEN, '0.2') && sameShine(ring.outer, 10.62)
-        && ring.inner.track.opacity === '0.18' && sameGlow(ring.inner, BLUE, '0.16') && sameShine(ring.inner, 6.82)
+      'both rings carry the same aqua finish, hue apart: track at .24, glow 1.5 wider at .2, a white highlight fading .18 → 0 over the first 40° only, a 0.3-stroke-wide shine at .28 hugging the outer edge — glow and shine exactly as long as the arc',
+      ring && ring.outer.track.opacity === '0.24' && sameGlow(ring.outer, GREEN) && sameShine(ring.outer, 10.62)
+        && ring.inner.track.opacity === '0.24' && sameGlow(ring.inner, BLUE) && sameShine(ring.inner, 6.82)
         && ring.outer.veil && ring.outer.veil.stroke === 'url(#' + ring.outer.veil.id + ')' && ring.outer.veil.units === 'userSpaceOnUse' && ring.outer.veil.width === '3' && same(ring.outer.veil.stops, ['0.18', '0']) && ring.outer.veil.color === WHITE
         && ring.outer.veil.x1 === '21.9' && ring.outer.veil.y1 === '12' && near(ring.outer.veil.offset, C * (1 - 40 / 360))
-        && ring.inner.veil && ring.inner.veil.stroke === 'url(#' + ring.inner.veil.id + ')' && same(ring.inner.veil.stops, ['0.35', '0']) && near(ring.inner.veil.offset, CI * (1 - 0.12)) && ring.inner.veil.x1 === '18.1'
+        && ring.inner.veil && ring.inner.veil.stroke === 'url(#' + ring.inner.veil.id + ')' && same(ring.inner.veil.stops, ['0.18', '0']) && ring.inner.veil.color === WHITE && near(ring.inner.veil.offset, CI * (1 - 40 / 360)) && ring.inner.veil.x1 === '18.1'
         && ring.outer.veil.id !== ring.inner.veil.id && ring.hidden === 'true',
       ring && { outer: { track: ring.outer.track.opacity, glow: ring.outer.glow, veil: ring.outer.veil, shine: ring.outer.shine }, inner: { track: ring.inner.track.opacity, glow: ring.inner.glow, veil: ring.inner.veil, shine: ring.inner.shine } },
     );
     await boot(page, { primary: ok([five(90), weekly(90)]) });
     ring = await ringOf(page);
-    check('a long arc keeps the highlight to its start only — the outer ring to its first 40° (11.1% of the circumference), the inner ring to its first 60° (16.7%); the rest is solid', ring && near(ring.outer.veil.offset, C * (1 - 40 / 360)) && near(ring.outer.dashoffset, C * 0.1) && near(ring.inner.veil.offset, CI * (1 - 60 / 360)) && near(ring.inner.dashoffset, CI * 0.1), ring && { outer: [ring.outer.veil.offset, ring.outer.dashoffset], inner: [ring.inner.veil.offset, ring.inner.dashoffset] });
+    check('a long arc keeps the highlight to its first 40° (11.1% of the circumference) on both rings; the rest is solid', ring && near(ring.outer.veil.offset, C * (1 - 40 / 360)) && near(ring.outer.dashoffset, C * 0.1) && near(ring.inner.veil.offset, CI * (1 - 40 / 360)) && near(ring.inner.dashoffset, CI * 0.1), ring && { outer: [ring.outer.veil.offset, ring.outer.dashoffset], inner: [ring.inner.veil.offset, ring.inner.dashoffset] });
     await boot(page, { primary: ok([five(34), weekly(34)]) });
     ring = await ringOf(page);
-    check('at the same usage the outer ring’s highlight ends earlier than the inner one (40° vs 60°) and its track is the more solid one', ring && near(ring.outer.veil.offset, C * (1 - 40 / 360)) && near(ring.inner.veil.offset, CI * (1 - 60 / 360)) && ring.outer.track.opacity === '0.24' && ring.inner.track.opacity === '0.18', ring && { outer: [ring.outer.veil.offset, ring.outer.track.opacity], inner: [ring.inner.veil.offset, ring.inner.track.opacity] });
+    check('one finish for both rings: at the same usage the track, glow, highlight (as a share of each ring’s own circumference) and shine read the same on the outer and the inner ring', ring && ring.outer.track.opacity === ring.inner.track.opacity && ring.outer.track.opacity === '0.24' && ring.outer.glow.opacity === ring.inner.glow.opacity && ring.outer.glow.width === ring.inner.glow.width && same(ring.outer.veil.stops, ring.inner.veil.stops) && near(ring.outer.veil.offset / C, ring.inner.veil.offset / CI) && ring.outer.shine.opacity === ring.inner.shine.opacity && ring.outer.shine.width === ring.inner.shine.width, ring && { outer: [ring.outer.track.opacity, ring.outer.glow.opacity, ring.outer.veil.offset / C, ring.outer.veil.stops], inner: [ring.inner.track.opacity, ring.inner.glow.opacity, ring.inner.veil.offset / CI, ring.inner.veil.stops] });
+    await boot(page, { primary: ok([five(7), weekly(7)]) });
+    ring = await ringOf(page);
+    check('a short arc (7%) gets the highlight over its whole length on both rings', ring && near(ring.outer.veil.offset, C * 0.93) && near(ring.inner.veil.offset, CI * 0.93), ring && { outer: ring.outer.veil.offset, inner: ring.inner.veil.offset });
     const ease = () => page.evaluate(`(() => { const style = getComputedStyle(document.querySelector(${JSON.stringify(RING + ' .dsc-quota-ring-outer .dsc-quota-body')})); return style.transitionProperty + ' ' + style.transitionDuration; })()`);
     const eased = await ease();
     await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });

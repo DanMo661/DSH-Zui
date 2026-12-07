@@ -2175,16 +2175,13 @@
        */
       const QUOTA_RING = { size: 20, center: 12, stroke: 3, outer: 9.9, inner: 6.1 };
       /**
-       * 水润质感的参数（照 A2 方案，两环各一份）。轨道 = 同色淡底；柔光 = 加宽 QUOTA_RING_GLOW_WIDTH 的同色弧；
+       * 水润质感的参数（照 A2 方案）。两环共用这一份，只留色相不同（绿 / 蓝）——两环各调各的，质感会对不上。
+       * 轨道 = 同色淡底；柔光 = 加宽 QUOTA_RING_GLOW_WIDTH 的同色弧；
        * lead = 起笔的高光——弧最前面的 span%（周长占比；弧不足这么长就盖整段弧）叠一层由白渐隐到 0 的渐变，再往后是实色。
-       * 外环（5 小时）是主环，绿要压得住：淡底更实、起笔的高光更短更淡、柔光略强；内环（每周）照 A2 原样。
        */
       const QUOTA_RING_GLOW_WIDTH = 1.5;
-      const QUOTA_RING_FINISH = {
-        outer: { track: 0.24, glow: 0.2, lead: { span: 40 / 3.6, opacity: 0.18 } },
-        inner: { track: 0.18, glow: 0.16, lead: { span: 60 / 3.6, opacity: 0.35 } },
-      };
-      /** 外缘高光线：0.3 倍线宽，贴着弧的外沿，@ .28（两环相同）。 */
+      const QUOTA_RING_FINISH = { track: 0.24, glow: 0.2, lead: { span: 40 / 3.6, opacity: 0.18 } };
+      /** 外缘高光线：0.3 倍线宽，贴着弧的外沿，@ .28。 */
       const QUOTA_RING_SHINE = { offset: 0.24, width: 0.3, opacity: 0.28 };
       /** 悬停手感（用户定的）：一放上去就开；移开 100ms 内收，不管在面板里点没点过。 */
       const QUOTA_HOVER_CLOSE_MS = 100;
@@ -2412,14 +2409,14 @@
       /**
        * 双环的一环：轨道（同色淡底）+ 弧。弧 = 圆头、dashoffset = 周长 × 未用比例、从 12 点钟顺时针；已用为 0 时整段弧不画
        * （圆头会留一个点）。弧上三层质感照 A2：底下一道加宽的柔光（同色、半透明），上面一段起笔渐隐的白，外缘一道细高光线。
-       * 这一组 <g> 的 color 就是这一环的颜色（描边全用 currentColor），两环互不相干。
-       * finish：这一环的质感参数（QUOTA_RING_FINISH）；color：这一环的取色函数，返回的属性写在 <g> 上。
+       * 这一组 <g> 的 color 就是这一环的颜色（描边全用 currentColor），两环只差色相，质感是同一份参数。
+       * color：这一环的取色函数，返回的属性写在 <g> 上。
        * gradient：这一环那份 <linearGradient> 的 id（页面上每份双环各用各的，不重名）。
        */
-      function quotaRingBand({ key, name, radius, used, gradient, finish, color }) {
+      function quotaRingBand({ key, name, radius, used, gradient, color }) {
         const { center, stroke } = QUOTA_RING;
         const length = 2 * Math.PI * radius;
-        const lead = Math.min(used, finish.lead.span);
+        const lead = Math.min(used, QUOTA_RING_FINISH.lead.span);
         // 由系数 / 三角函数算出来的数取到千分位：写进属性里是 10.62 / 0.9，而不是 6.319999999999999 这样的浮点尾巴。
         const neat = (value) => Math.round(value * 1000) / 1000;
         // 渐变的两端取在弧自己的坐标系里（弧带着 rotate(-90)）：路径从 (center + radius, center) 起顺时针，落在画面上正好是 12 点钟。
@@ -2440,16 +2437,16 @@
         return h(
           'g',
           { key, className: 'dsc-quota-ring-' + name, ...color(used) },
-          h('circle', { key: 'track', className: 'dsc-quota-track', cx: center, cy: center, r: radius, strokeWidth: stroke, opacity: finish.track }),
+          h('circle', { key: 'track', className: 'dsc-quota-track', cx: center, cy: center, r: radius, strokeWidth: stroke, opacity: QUOTA_RING_FINISH.track }),
           used > 0
             ? [
                 h(
                   'linearGradient',
                   { key: 'gradient', className: 'dsc-quota-veil', id: gradient, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 },
-                  h('stop', { key: 'from', offset: 0, stopOpacity: finish.lead.opacity }),
+                  h('stop', { key: 'from', offset: 0, stopOpacity: QUOTA_RING_FINISH.lead.opacity }),
                   h('stop', { key: 'to', offset: 1, stopOpacity: 0 }),
                 ),
-                h('circle', { key: 'glow', className: 'dsc-quota-arc dsc-quota-glow', ...arc, strokeWidth: neat(stroke + QUOTA_RING_GLOW_WIDTH), strokeDashoffset: length * (1 - used / 100), opacity: finish.glow }),
+                h('circle', { key: 'glow', className: 'dsc-quota-arc dsc-quota-glow', ...arc, strokeWidth: neat(stroke + QUOTA_RING_GLOW_WIDTH), strokeDashoffset: length * (1 - used / 100), opacity: QUOTA_RING_FINISH.glow }),
                 h('circle', { key: 'arc', className: 'dsc-quota-arc dsc-quota-body', ...arc, strokeWidth: stroke, strokeDashoffset: length * (1 - used / 100) }),
                 h('circle', { key: 'veil', className: 'dsc-quota-arc', ...arc, strokeWidth: stroke, strokeDashoffset: length * (1 - lead / 100), stroke: 'url(#' + gradient + ')' }),
                 h('circle', { key: 'shine', className: 'dsc-quota-arc dsc-quota-shine', ...arc, r: neat(radius + stroke * QUOTA_RING_SHINE.offset), strokeWidth: neat(stroke * QUOTA_RING_SHINE.width), strokeDashoffset: length * (1 - used / 100), opacity: QUOTA_RING_SHINE.opacity }),
@@ -2466,8 +2463,8 @@
         return h(
           'svg',
           { className: 'dsc-quota-ring', viewBox: '0 0 24 24', width: QUOTA_RING.size, height: QUOTA_RING.size, 'aria-hidden': true, focusable: false, 'data-used': five === null ? undefined : five, 'data-week': week === null ? undefined : week },
-          quotaRingBand({ key: 'five', name: 'outer', radius: QUOTA_RING.outer, used: five, gradient: gradient + '-five', finish: QUOTA_RING_FINISH.outer, color: quotaToneProps }),
-          quotaRingBand({ key: 'week', name: 'inner', radius: QUOTA_RING.inner, used: week, gradient: gradient + '-week', finish: QUOTA_RING_FINISH.inner, color: quotaWeekProps }),
+          quotaRingBand({ key: 'five', name: 'outer', radius: QUOTA_RING.outer, used: five, gradient: gradient + '-five', color: quotaToneProps }),
+          quotaRingBand({ key: 'week', name: 'inner', radius: QUOTA_RING.inner, used: week, gradient: gradient + '-week', color: quotaWeekProps }),
         );
       }
 
