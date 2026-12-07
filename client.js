@@ -475,7 +475,7 @@
     '.dsc-trigger-glyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}',
     // ---- GLM Coding Plan 额度圆环（模型触发器左侧）：固定的 ghost 按钮，盒子的宽高不随数字 / 状态变 ----
     // 环是同心的两环（viewBox 24，缩到 20px）：外环 5 小时、内环每周，线宽相同；弧都是圆头、从 12 点方向顺时针（rotate −90°），
-    // 弧长 = 各自的已用比例。两环各自取色（见 QUOTA_RING 与 .dsc-quota-ring-outer / -inner）：外环 <60 绿、60–85 黄、≥85 红，
+    // 弧长 = 各自的已用比例。取色见下面 --dsc-quota-color 那一组规则（环和面板的进度条共用）：外环 <60 绿、60–85 黄、≥85 红，
     // 内环 <60 固定蓝、之后同样转黄 / 红。色彩阈值为本插件自定，取 DSH 的 state token。
     // 轨道是同色淡底；弧上加一道柔光、一段起笔渐隐的白、外缘一道细高光线（照 A2 方案）。
     // 数字槽是 inline-grid：占位文本「100%」与实际数字叠在同一格 → 槽宽恒等于最宽的「100%」。
@@ -488,12 +488,14 @@
     '.dsc-quota[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}',
     '.dsc-quota[data-tone=error]{color:var(--dsw-alias-state-error-primary)}',
     '.dsc-quota-ring{display:block;flex:none;width:20px;height:20px}',
-    // 每一环的 <g> 自己带 color（环里的描边全用 currentColor）：外环跟 5 小时的档位，内环每周 60% 之前固定是 DSH 的蓝。
-    // 没有数据时 <g> 上没有 data-tone，落到各自的常态色——加载中 / 出错就是两环各自颜色的淡轨道。
-    '.dsc-quota-ring-outer{--dsc-quota-ring:var(--dsw-alias-state-success-primary);color:var(--dsc-quota-ring)}',
-    '.dsc-quota-ring-inner{--dsc-quota-ring:var(--dsw-alias-state-business-primary);color:var(--dsc-quota-ring)}',
-    '.dsc-quota-ring-outer[data-tone=warn],.dsc-quota-ring-inner[data-tone=warn]{--dsc-quota-ring:var(--dsw-alias-state-warn-primary)}',
-    '.dsc-quota-ring-outer[data-tone=error],.dsc-quota-ring-inner[data-tone=error]{--dsc-quota-ring:var(--dsw-alias-state-error-primary)}',
+    // 取色只有这一组规则：--dsc-quota-color 是这个元素当前该用的颜色，环的 <g>（color）和面板的进度条（background）都从它取。
+    // 常态是绿；每周（data-dsc-weekly：内环 + 面板「每周」那一行的进度条）常态是 DSH 的蓝；转黄 / 转红由 data-tone 覆盖。
+    // 没有数据时元素上没有 data-tone，落到常态色——加载中 / 出错就是两环各自颜色的淡轨道。
+    '.dsc-quota-ring-outer,.dsc-quota-fill{--dsc-quota-color:var(--dsw-alias-state-success-primary)}',
+    '[data-dsc-weekly]{--dsc-quota-color:var(--dsw-alias-state-business-primary)}',
+    '.dsc-quota-ring-outer[data-tone=warn],.dsc-quota-fill[data-tone=warn],[data-dsc-weekly][data-tone=warn]{--dsc-quota-color:var(--dsw-alias-state-warn-primary)}',
+    '.dsc-quota-ring-outer[data-tone=error],.dsc-quota-fill[data-tone=error],[data-dsc-weekly][data-tone=error]{--dsc-quota-color:var(--dsw-alias-state-error-primary)}',
+    '.dsc-quota-ring-outer,.dsc-quota-ring-inner{color:var(--dsc-quota-color)}',
     // 没有快照（首次加载 / 出错）时两环一起变暗；数字 / 感叹号不跟着暗。
     '.dsc-quota[data-dim=true] .dsc-quota-ring{opacity:.45}',
     '.dsc-quota-arc{fill:none;transition:stroke-dashoffset 300ms ease}',
@@ -523,9 +525,8 @@
     '.dsc-quota-value[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}',
     '.dsc-quota-value[data-tone=error]{color:var(--dsw-alias-state-error-primary)}',
     '.dsc-quota-bar{height:4px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover);overflow:hidden}',
-    '.dsc-quota-fill{height:100%;border-radius:inherit;background:var(--dsw-alias-state-success-primary);transition:width 300ms ease}',
-    '.dsc-quota-fill[data-tone=warn]{background:var(--dsw-alias-state-warn-primary)}',
-    '.dsc-quota-fill[data-tone=error]{background:var(--dsw-alias-state-error-primary)}',
+    // 进度条的颜色取自 --dsc-quota-color：取色规则在上面那一组，和环共用（每周那一条低于 60% 是蓝）。
+    '.dsc-quota-fill{height:100%;border-radius:inherit;background:var(--dsc-quota-color);transition:width 300ms ease}',
     '.dsc-quota-reset{font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary)}',
     '.dsc-quota-foot{margin-top:8px;padding-top:6px;border-top:0.5px solid var(--dsw-alias-border-l1)}',
     '.dsc-quota-link{box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;min-height:26px;margin:0;padding:3px 6px;border:0;border-radius:var(--dsw-radius-md);background:none;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;line-height:16px;text-align:left;text-decoration:none;white-space:nowrap;cursor:pointer}',
@@ -2170,22 +2171,37 @@
       const QUOTA_INITIAL = { snap: null, error: null, absent: null, loading: false };
       /**
        * 额度双环的几何（viewBox 24，圆心 12,12）：外环 = 5 小时，内环 = 每周，两环线宽相同。
-       * 盒子 20px（缩放 5/6）→ 线宽 2.5px，两环之间留 1.3（≈ 1.1px），外环外沿离盒子边 0.6。
+       * 盒子 20px（缩放 5/6）→ 线宽 2.5px，两环之间留 0.8（≈ 0.67px；再窄在 1 倍屏上就黏成一条），外环外沿离盒子边 0.6。
        */
-      const QUOTA_RING = { size: 20, center: 12, stroke: 3, outer: 9.9, inner: 5.6 };
-      /** 水润质感（照 A2 方案的参数）：轨道 = 同色 .18；柔光 = 加宽 1.5 的同色弧 @ .16；外缘高光线 = 0.3 倍线宽，贴着外沿，@ .28。 */
-      const QUOTA_RING_TRACK = 0.18;
-      const QUOTA_RING_GLOW = { width: 1.5, opacity: 0.16 };
+      const QUOTA_RING = { size: 20, center: 12, stroke: 3, outer: 9.9, inner: 6.1 };
+      /**
+       * 水润质感的参数（照 A2 方案，两环各一份）。轨道 = 同色淡底；柔光 = 加宽 QUOTA_RING_GLOW_WIDTH 的同色弧；
+       * lead = 起笔的高光——弧最前面的 span%（周长占比；弧不足这么长就盖整段弧）叠一层由白渐隐到 0 的渐变，再往后是实色。
+       * 外环（5 小时）是主环，绿要压得住：淡底更实、起笔的高光更短更淡、柔光略强；内环（每周）照 A2 原样。
+       */
+      const QUOTA_RING_GLOW_WIDTH = 1.5;
+      const QUOTA_RING_FINISH = {
+        outer: { track: 0.24, glow: 0.2, lead: { span: 40 / 3.6, opacity: 0.18 } },
+        inner: { track: 0.18, glow: 0.16, lead: { span: 60 / 3.6, opacity: 0.35 } },
+      };
+      /** 外缘高光线：0.3 倍线宽，贴着弧的外沿，@ .28（两环相同）。 */
       const QUOTA_RING_SHINE = { offset: 0.24, width: 0.3, opacity: 0.28 };
-      /** 起笔的高光：弧最前面的 60°（周长的 16.7%；弧不足这么长就盖整段弧）叠一层由白渐隐的渐变，再往后是实色。 */
-      const QUOTA_RING_LEAD = { span: 60 / 3.6, opacity: 0.35 };
       /** 悬停手感（用户定的）：一放上去就开；移开 100ms 内收，不管在面板里点没点过。 */
       const QUOTA_HOVER_CLOSE_MS = 100;
 
-      /** 已用比例的档位（本插件自定，不是 ZCode 的）：<60 ok、60–85 warn、≥85 error。两环共用阈值，颜色各取各的。 */
+      /** 已用比例的档位（本插件自定，不是 ZCode 的）：<60 ok、60–85 warn、≥85 error。 */
       function quotaTone(used) {
         return used >= 85 ? 'error' : used >= 60 ? 'warn' : 'ok';
       }
+
+      /**
+       * 取色只写成元素属性，颜色由 CSS 里 --dsc-quota-color 那一组规则给（环的 <g> 和面板的进度条共用同一组规则）。
+       * quotaToneProps：常态绿，转黄 / 转红时带 data-tone。
+       * quotaWeekProps：每周的取色——常态不是绿而是 DSH 的蓝（data-dsc-weekly），转黄 / 转红照旧。
+       * 内环和面板里「每周」那一行的进度条都调它，每周的取色只有这一份。
+       */
+      const quotaToneProps = (used) => ({ 'data-tone': used === null ? undefined : quotaTone(used) });
+      const quotaWeekProps = (used) => ({ 'data-dsc-weekly': true, ...quotaToneProps(used) });
 
       const quotaLimitType = (limit) => (limit && typeof limit === 'object' ? String(limit.type || '').toUpperCase() : '');
       const isQuotaTokenWindow = (type) => type === 'TOKENS_LIMIT' || type === 'CREDIT_LIMIT';
@@ -2396,13 +2412,14 @@
       /**
        * 双环的一环：轨道（同色淡底）+ 弧。弧 = 圆头、dashoffset = 周长 × 未用比例、从 12 点钟顺时针；已用为 0 时整段弧不画
        * （圆头会留一个点）。弧上三层质感照 A2：底下一道加宽的柔光（同色、半透明），上面一段起笔渐隐的白，外缘一道细高光线。
-       * 这一组 <g> 的 color 就是这一环的颜色（描边全用 currentColor），data-tone 是这一环自己的档位；两环互不相干。
+       * 这一组 <g> 的 color 就是这一环的颜色（描边全用 currentColor），两环互不相干。
+       * finish：这一环的质感参数（QUOTA_RING_FINISH）；color：这一环的取色函数，返回的属性写在 <g> 上。
        * gradient：这一环那份 <linearGradient> 的 id（页面上每份双环各用各的，不重名）。
        */
-      function quotaRingBand({ key, name, radius, used, gradient }) {
+      function quotaRingBand({ key, name, radius, used, gradient, finish, color }) {
         const { center, stroke } = QUOTA_RING;
         const length = 2 * Math.PI * radius;
-        const lead = Math.min(used, QUOTA_RING_LEAD.span);
+        const lead = Math.min(used, finish.lead.span);
         // 由系数 / 三角函数算出来的数取到千分位：写进属性里是 10.62 / 0.9，而不是 6.319999999999999 这样的浮点尾巴。
         const neat = (value) => Math.round(value * 1000) / 1000;
         // 渐变的两端取在弧自己的坐标系里（弧带着 rotate(-90)）：路径从 (center + radius, center) 起顺时针，落在画面上正好是 12 点钟。
@@ -2422,17 +2439,17 @@
         };
         return h(
           'g',
-          { key, className: 'dsc-quota-ring-' + name, 'data-tone': used === null ? undefined : quotaTone(used) },
-          h('circle', { key: 'track', className: 'dsc-quota-track', cx: center, cy: center, r: radius, strokeWidth: stroke, opacity: QUOTA_RING_TRACK }),
+          { key, className: 'dsc-quota-ring-' + name, ...color(used) },
+          h('circle', { key: 'track', className: 'dsc-quota-track', cx: center, cy: center, r: radius, strokeWidth: stroke, opacity: finish.track }),
           used > 0
             ? [
                 h(
                   'linearGradient',
                   { key: 'gradient', className: 'dsc-quota-veil', id: gradient, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 },
-                  h('stop', { key: 'from', offset: 0, stopOpacity: QUOTA_RING_LEAD.opacity }),
+                  h('stop', { key: 'from', offset: 0, stopOpacity: finish.lead.opacity }),
                   h('stop', { key: 'to', offset: 1, stopOpacity: 0 }),
                 ),
-                h('circle', { key: 'glow', className: 'dsc-quota-arc dsc-quota-glow', ...arc, strokeWidth: neat(stroke + QUOTA_RING_GLOW.width), strokeDashoffset: length * (1 - used / 100), opacity: QUOTA_RING_GLOW.opacity }),
+                h('circle', { key: 'glow', className: 'dsc-quota-arc dsc-quota-glow', ...arc, strokeWidth: neat(stroke + QUOTA_RING_GLOW_WIDTH), strokeDashoffset: length * (1 - used / 100), opacity: finish.glow }),
                 h('circle', { key: 'arc', className: 'dsc-quota-arc dsc-quota-body', ...arc, strokeWidth: stroke, strokeDashoffset: length * (1 - used / 100) }),
                 h('circle', { key: 'veil', className: 'dsc-quota-arc', ...arc, strokeWidth: stroke, strokeDashoffset: length * (1 - lead / 100), stroke: 'url(#' + gradient + ')' }),
                 h('circle', { key: 'shine', className: 'dsc-quota-arc dsc-quota-shine', ...arc, r: neat(radius + stroke * QUOTA_RING_SHINE.offset), strokeWidth: neat(stroke * QUOTA_RING_SHINE.width), strokeDashoffset: length * (1 - used / 100), opacity: QUOTA_RING_SHINE.opacity }),
@@ -2449,8 +2466,8 @@
         return h(
           'svg',
           { className: 'dsc-quota-ring', viewBox: '0 0 24 24', width: QUOTA_RING.size, height: QUOTA_RING.size, 'aria-hidden': true, focusable: false, 'data-used': five === null ? undefined : five, 'data-week': week === null ? undefined : week },
-          quotaRingBand({ key: 'five', name: 'outer', radius: QUOTA_RING.outer, used: five, gradient: gradient + '-five' }),
-          quotaRingBand({ key: 'week', name: 'inner', radius: QUOTA_RING.inner, used: week, gradient: gradient + '-week' }),
+          quotaRingBand({ key: 'five', name: 'outer', radius: QUOTA_RING.outer, used: five, gradient: gradient + '-five', finish: QUOTA_RING_FINISH.outer, color: quotaToneProps }),
+          quotaRingBand({ key: 'week', name: 'inner', radius: QUOTA_RING.inner, used: week, gradient: gradient + '-week', finish: QUOTA_RING_FINISH.inner, color: quotaWeekProps }),
         );
       }
 
@@ -2466,7 +2483,8 @@
             h('span', { className: 'dsc-quota-label' }, label),
             h('span', { className: 'dsc-quota-value', 'data-tone': tone }, usage.usedPct === null ? '--' : usage.usedPct + '%'),
           ),
-          h('div', { className: 'dsc-quota-bar' }, h('div', { className: 'dsc-quota-fill', 'data-tone': tone, style: { width: (usage.usedPct ?? 0) + '%' } })),
+          // 进度条的取色：「每周」那一行和内环同一套（低于 60% 是蓝），另外两行照档位走。大号数字不变，照档位变色。
+          h('div', { className: 'dsc-quota-bar' }, h('div', { className: 'dsc-quota-fill', ...(id === 'weekly' ? quotaWeekProps(usage.usedPct) : quotaToneProps(usage.usedPct)), style: { width: (usage.usedPct ?? 0) + '%' } })),
           usage.resetAt === null ? null : h('div', { className: 'dsc-quota-reset' }, t('quota.resetsAt', { time: when(usage.resetAt) })),
         );
       }
