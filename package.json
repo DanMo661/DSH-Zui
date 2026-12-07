@@ -1,6 +1,6 @@
 {
   "name": "dsh-zui",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "description": "DSH-Zui · ZCode 风格的 DSH 界面增强：模型选择双栏面板 + 思考强度滑杆、状态胶囊（子智能体活跃中 → 已完成）、GLM Coding Plan 额度圆环、权限模式配色、子智能体实时卡片。 A ZCode-style UI pack for DSH: a two-pane model picker with the thought-effort slider, status capsules (active subagents to a done summary), a GLM Coding Plan quota ring, colored permission modes and live subagent cards.",
   "keywords": [
     "dsh",

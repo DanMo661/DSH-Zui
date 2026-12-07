@@ -109,6 +109,7 @@
       'directory.commands': '命令目录',
       'quota.title': 'GLM 额度',
       'quota.aria': 'GLM 额度：5 小时窗口已用 {pct}%',
+      'quota.ariaBoth': 'GLM 额度：5 小时已用 {pct}%，每周已用 {week}%',
       'quota.ariaPlain': 'GLM 额度',
       'quota.updatedAt': '更新于 {time}',
       'quota.staleSince': '数据可能过期 · 缓存于 {time}',
@@ -211,6 +212,7 @@
       'directory.commands': 'Command directory',
       'quota.title': 'GLM quota',
       'quota.aria': 'GLM quota: {pct}% of the 5-hour window used',
+      'quota.ariaBoth': 'GLM quota: {pct}% of the 5-hour window used, {week}% of the weekly window used',
       'quota.ariaPlain': 'GLM quota',
       'quota.updatedAt': 'Updated {time}',
       'quota.staleSince': 'May be out of date · cached {time}',
@@ -472,9 +474,10 @@
     // 触发器尾部的字形槽：定宽 16px，chevron ↔ 提交中的 spinner 互换不改变触发器宽度（不依赖宿主对 svg 的全局样式）。
     '.dsc-trigger-glyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px}',
     // ---- GLM Coding Plan 额度圆环（模型触发器左侧）：固定的 ghost 按钮，盒子的宽高不随数字 / 状态变 ----
-    // 环的几何借 ZCode 的 context 环（ai-elements/context.tsx）：viewBox 24、r 10、stroke 4、轨道 opacity .25、
-    // 弧 opacity .7、圆头端点、从 12 点方向起画（rotate −90°）；这里缩到 18px，弧长 = 已用比例。
-    // 色彩阈值为本插件自定：<60 绿、60–85 黄、≥85 红，取 DSH 的 state token。
+    // 环是同心的两环（viewBox 24，缩到 20px）：外环 5 小时、内环每周，线宽相同；弧都是圆头、从 12 点方向顺时针（rotate −90°），
+    // 弧长 = 各自的已用比例。两环各自取色（见 QUOTA_RING 与 .dsc-quota-ring-outer / -inner）：外环 <60 绿、60–85 黄、≥85 红，
+    // 内环 <60 固定蓝、之后同样转黄 / 红。色彩阈值为本插件自定，取 DSH 的 state token。
+    // 轨道是同色淡底；弧上加一道柔光、一段起笔渐隐的白、外缘一道细高光线（照 A2 方案）。
     // 数字槽是 inline-grid：占位文本「100%」与实际数字叠在同一格 → 槽宽恒等于最宽的「100%」。
     // 个位数 / 两位数 / 三位数 / 加载中（无数字）/ 出错（感叹号）之间，盒子宽度一个像素都不动。
     // 宿主 composer 底行是尺寸容器（InputBar.module.css 的 .row{container-type:inline-size}）：行宽 ≤ 420px 时只留环。
@@ -484,10 +487,20 @@
     '.dsc-quota[data-tone=ok]{color:var(--dsw-alias-state-success-primary)}',
     '.dsc-quota[data-tone=warn]{color:var(--dsw-alias-state-warn-primary)}',
     '.dsc-quota[data-tone=error]{color:var(--dsw-alias-state-error-primary)}',
-    '.dsc-quota-ring{display:block;flex:none;width:18px;height:18px}',
-    // 没有快照（首次加载 / 出错）时环变暗；数字 / 感叹号不跟着暗。
+    '.dsc-quota-ring{display:block;flex:none;width:20px;height:20px}',
+    // 每一环的 <g> 自己带 color（环里的描边全用 currentColor）：外环跟 5 小时的档位，内环每周 60% 之前固定是 DSH 的蓝。
+    // 没有数据时 <g> 上没有 data-tone，落到各自的常态色——加载中 / 出错就是两环各自颜色的淡轨道。
+    '.dsc-quota-ring-outer{--dsc-quota-ring:var(--dsw-alias-state-success-primary);color:var(--dsc-quota-ring)}',
+    '.dsc-quota-ring-inner{--dsc-quota-ring:var(--dsw-alias-state-business-primary);color:var(--dsc-quota-ring)}',
+    '.dsc-quota-ring-outer[data-tone=warn],.dsc-quota-ring-inner[data-tone=warn]{--dsc-quota-ring:var(--dsw-alias-state-warn-primary)}',
+    '.dsc-quota-ring-outer[data-tone=error],.dsc-quota-ring-inner[data-tone=error]{--dsc-quota-ring:var(--dsw-alias-state-error-primary)}',
+    // 没有快照（首次加载 / 出错）时两环一起变暗；数字 / 感叹号不跟着暗。
     '.dsc-quota[data-dim=true] .dsc-quota-ring{opacity:.45}',
-    '.dsc-quota-arc{transition:stroke-dashoffset 300ms ease}',
+    '.dsc-quota-arc{fill:none;transition:stroke-dashoffset 300ms ease}',
+    '.dsc-quota-track,.dsc-quota-glow,.dsc-quota-body{fill:none;stroke:currentColor}',
+    // 质感里的两处「白」取 DSH 的 on-color token（明暗两套都是白）；宿主没有这个 token 时退到 #fff。
+    '.dsc-quota-veil stop{stop-color:var(--dsw-alias-label-on-color,#fff)}',
+    '.dsc-quota-shine{stroke:var(--dsw-alias-label-on-color,#fff)}',
     '.dsc-quota-num{display:inline-grid;justify-items:start;min-width:0;color:var(--dsw-alias-label-secondary)}',
     '.dsc-quota-num>span{grid-area:1/1}',
     '.dsc-quota-num-ghost{visibility:hidden}',
@@ -2155,13 +2168,21 @@
       /** 连续失败后的退避：30s → 60s → 120s → 300s（之后维持 300s），成功即清零。 */
       const QUOTA_BACKOFF_MS = [30_000, 60_000, 120_000, 300_000];
       const QUOTA_INITIAL = { snap: null, error: null, absent: null, loading: false };
-      /** ZCode context 环的几何（ai-elements/context.tsx）：viewBox 24、r 10、stroke 4，圆心在 12,12；这里缩到 18px。 */
-      const QUOTA_RING = { size: 18, center: 12, radius: 10, stroke: 4 };
-      const QUOTA_RING_LENGTH = 2 * Math.PI * QUOTA_RING.radius;
+      /**
+       * 额度双环的几何（viewBox 24，圆心 12,12）：外环 = 5 小时，内环 = 每周，两环线宽相同。
+       * 盒子 20px（缩放 5/6）→ 线宽 2.5px，两环之间留 1.3（≈ 1.1px），外环外沿离盒子边 0.6。
+       */
+      const QUOTA_RING = { size: 20, center: 12, stroke: 3, outer: 9.9, inner: 5.6 };
+      /** 水润质感（照 A2 方案的参数）：轨道 = 同色 .18；柔光 = 加宽 1.5 的同色弧 @ .16；外缘高光线 = 0.3 倍线宽，贴着外沿，@ .28。 */
+      const QUOTA_RING_TRACK = 0.18;
+      const QUOTA_RING_GLOW = { width: 1.5, opacity: 0.16 };
+      const QUOTA_RING_SHINE = { offset: 0.24, width: 0.3, opacity: 0.28 };
+      /** 起笔的高光：弧最前面的 60°（周长的 16.7%；弧不足这么长就盖整段弧）叠一层由白渐隐的渐变，再往后是实色。 */
+      const QUOTA_RING_LEAD = { span: 60 / 3.6, opacity: 0.35 };
       /** 悬停手感（用户定的）：一放上去就开；移开 100ms 内收，不管在面板里点没点过。 */
       const QUOTA_HOVER_CLOSE_MS = 100;
 
-      /** 已用比例的色彩阈值（本插件自定，不是 ZCode 的）：<60 绿、60–85 黄、≥85 红。 */
+      /** 已用比例的档位（本插件自定，不是 ZCode 的）：<60 ok、60–85 warn、≥85 error。两环共用阈值，颜色各取各的。 */
       function quotaTone(used) {
         return used >= 85 ? 'error' : used >= 60 ? 'warn' : 'ok';
       }
@@ -2369,30 +2390,67 @@
         return useMemo(() => ({ ...view, enabled, refresh }), [view, enabled, refresh]);
       }
 
-      /** 圆环本体：轨道（opacity .25）+ 弧（opacity .7、圆头、dashoffset = 周长 × 未用比例）；已用为 0 时不画弧（圆头会留一个点）。 */
-      function quotaRingSvg(used) {
-        const { center, radius, stroke } = QUOTA_RING;
+      /** 渐变 id 的流水号：每份双环挂上时取一个（见 QuotaRing），页面上多份双环的 <linearGradient> 不重名。 */
+      let quotaGradientSeq = 0;
+
+      /**
+       * 双环的一环：轨道（同色淡底）+ 弧。弧 = 圆头、dashoffset = 周长 × 未用比例、从 12 点钟顺时针；已用为 0 时整段弧不画
+       * （圆头会留一个点）。弧上三层质感照 A2：底下一道加宽的柔光（同色、半透明），上面一段起笔渐隐的白，外缘一道细高光线。
+       * 这一组 <g> 的 color 就是这一环的颜色（描边全用 currentColor），data-tone 是这一环自己的档位；两环互不相干。
+       * gradient：这一环那份 <linearGradient> 的 id（页面上每份双环各用各的，不重名）。
+       */
+      function quotaRingBand({ key, name, radius, used, gradient }) {
+        const { center, stroke } = QUOTA_RING;
+        const length = 2 * Math.PI * radius;
+        const lead = Math.min(used, QUOTA_RING_LEAD.span);
+        // 由系数 / 三角函数算出来的数取到千分位：写进属性里是 10.62 / 0.9，而不是 6.319999999999999 这样的浮点尾巴。
+        const neat = (value) => Math.round(value * 1000) / 1000;
+        // 渐变的两端取在弧自己的坐标系里（弧带着 rotate(-90)）：路径从 (center + radius, center) 起顺时针，落在画面上正好是 12 点钟。
+        const at = (percent) => {
+          const angle = (percent * 3.6 * Math.PI) / 180;
+          return [neat(center + radius * Math.cos(angle)), neat(center - radius * Math.sin(angle))];
+        };
+        const [x1, y1] = at(0);
+        const [x2, y2] = at(lead);
+        const arc = {
+          cx: center,
+          cy: center,
+          r: radius,
+          strokeLinecap: 'round',
+          strokeDasharray: length + ' ' + length,
+          transform: 'rotate(-90 ' + center + ' ' + center + ')',
+        };
+        return h(
+          'g',
+          { key, className: 'dsc-quota-ring-' + name, 'data-tone': used === null ? undefined : quotaTone(used) },
+          h('circle', { key: 'track', className: 'dsc-quota-track', cx: center, cy: center, r: radius, strokeWidth: stroke, opacity: QUOTA_RING_TRACK }),
+          used > 0
+            ? [
+                h(
+                  'linearGradient',
+                  { key: 'gradient', className: 'dsc-quota-veil', id: gradient, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 },
+                  h('stop', { key: 'from', offset: 0, stopOpacity: QUOTA_RING_LEAD.opacity }),
+                  h('stop', { key: 'to', offset: 1, stopOpacity: 0 }),
+                ),
+                h('circle', { key: 'glow', className: 'dsc-quota-arc dsc-quota-glow', ...arc, strokeWidth: neat(stroke + QUOTA_RING_GLOW.width), strokeDashoffset: length * (1 - used / 100), opacity: QUOTA_RING_GLOW.opacity }),
+                h('circle', { key: 'arc', className: 'dsc-quota-arc dsc-quota-body', ...arc, strokeWidth: stroke, strokeDashoffset: length * (1 - used / 100) }),
+                h('circle', { key: 'veil', className: 'dsc-quota-arc', ...arc, strokeWidth: stroke, strokeDashoffset: length * (1 - lead / 100), stroke: 'url(#' + gradient + ')' }),
+                h('circle', { key: 'shine', className: 'dsc-quota-arc dsc-quota-shine', ...arc, r: neat(radius + stroke * QUOTA_RING_SHINE.offset), strokeWidth: neat(stroke * QUOTA_RING_SHINE.width), strokeDashoffset: length * (1 - used / 100), opacity: QUOTA_RING_SHINE.opacity }),
+              ]
+            : null,
+        );
+      }
+
+      /**
+       * 双环本体（模型触发器左侧）：外环 5 小时、内环每周，线宽相同；数字仍是 5 小时的已用百分比。
+       * svg 对辅助技术隐藏（两个额度写进按钮的 aria-label）；data-used / data-week 是两个窗口的已用百分比，缺数据时不写。
+       */
+      function quotaRingSvg({ five, week, gradient }) {
         return h(
           'svg',
-          { className: 'dsc-quota-ring', viewBox: '0 0 24 24', width: QUOTA_RING.size, height: QUOTA_RING.size, 'aria-hidden': true, focusable: false, 'data-used': used === null ? undefined : used },
-          h('circle', { key: 'track', cx: center, cy: center, r: radius, fill: 'none', stroke: 'currentColor', strokeWidth: stroke, opacity: 0.25 }),
-          used > 0
-            ? h('circle', {
-                key: 'arc',
-                className: 'dsc-quota-arc',
-                cx: center,
-                cy: center,
-                r: radius,
-                fill: 'none',
-                stroke: 'currentColor',
-                strokeWidth: stroke,
-                opacity: 0.7,
-                strokeLinecap: 'round',
-                strokeDasharray: QUOTA_RING_LENGTH + ' ' + QUOTA_RING_LENGTH,
-                strokeDashoffset: QUOTA_RING_LENGTH * (1 - used / 100),
-                transform: 'rotate(-90 ' + center + ' ' + center + ')',
-              })
-            : null,
+          { className: 'dsc-quota-ring', viewBox: '0 0 24 24', width: QUOTA_RING.size, height: QUOTA_RING.size, 'aria-hidden': true, focusable: false, 'data-used': five === null ? undefined : five, 'data-week': week === null ? undefined : week },
+          quotaRingBand({ key: 'five', name: 'outer', radius: QUOTA_RING.outer, used: five, gradient: gradient + '-five' }),
+          quotaRingBand({ key: 'week', name: 'inner', radius: QUOTA_RING.inner, used: week, gradient: gradient + '-week' }),
         );
       }
 
@@ -2480,11 +2538,15 @@
        * 额度圆环（模型触发器左侧）：固定的 ghost 按钮，盒子的宽高不随数字 / 状态变（见 CSS 的 .dsc-quota）。
        * 鼠标一放上去面板就出来；从圆环或面板移开 100ms 后收起，点没点过面板里的内容都一样（用户定的手感）。
        * 点圆环只切换开 / 关（给触屏用）；键盘 Tab 聚焦打开、切走关闭；点击打开的把焦点移进面板，悬停 / 聚焦打开的不动焦点。
-       * 数字与弧长都是 5 小时窗口的已用百分比；状态：加载中（环变暗、无数字）、stale（照常显示，面板里标过期）、
-       * 没有快照的错误（环变暗 + 感叹号，title 是错误信息）、两条路由都不在 / 未配置 / 没有任何窗口（不渲染）。
+       * 双环：外环是 5 小时窗口的已用百分比，内环是每周的；数字与按钮的档位仍只跟 5 小时。
+       * aria-label 把两个额度都念出来；每周缺数据时内环只剩淡轨道，aria-label 也只念 5 小时。
+       * 状态：加载中（两环变暗、无数字）、stale（照常显示，面板里标过期）、
+       * 没有快照的错误（两环变暗 + 感叹号，title 是错误信息）、两条路由都不在 / 未配置 / 没有任何窗口（不渲染）。
        */
       function QuotaRing({ quota, t, lang }) {
         const anchorRef = useRef(null);
+        // 这一份双环的渐变 id 前缀：挂上时取一个，之后重渲染不变；页面上有多份也不重名。
+        const [gradient] = useState(() => 'zui-quota-g' + ++quotaGradientSeq);
         const [reason, setReason] = useState(null);
         const reasonRef = useRef(null);
         const hoverTimer = useRef(null);
@@ -2516,6 +2578,7 @@
 
         const snap = quota.snap;
         const used = snap && snap.fiveHour ? snap.fiveHour.usedPct : null;
+        const week = snap && snap.weekly ? snap.weekly.usedPct : null;
         const tone = used === null ? null : quotaTone(used);
         const nothingToShow = snap !== null && !snap.fiveHour && !snap.weekly && !snap.tool;
         const hidden = !quota.enabled || quota.absent !== null || nothingToShow || (!snap && !quota.error && !quota.loading);
@@ -2531,7 +2594,7 @@
 
         const state = !snap ? (quota.error ? 'error' : 'loading') : 'ok';
         const shown = !snap ? (quota.error ? '!' : '') : used === null ? '' : used + '%';
-        const aria = used === null ? t('quota.ariaPlain') : t('quota.aria', { pct: used });
+        const aria = used === null ? t('quota.ariaPlain') : week === null ? t('quota.aria', { pct: used }) : t('quota.ariaBoth', { pct: used, week });
         const setIfOpen = (next) => {
           clearTimeout(hoverTimer.current);
           if (reasonRef.current === null) set(next);
@@ -2586,7 +2649,7 @@
                 }
               },
             },
-            quotaRingSvg(used),
+            quotaRingSvg({ five: used, week, gradient }),
             h(
               'span',
               { key: 'num', className: 'dsc-quota-num', 'aria-hidden': true },

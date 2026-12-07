@@ -9,7 +9,7 @@
 Two-pane model picker with a thought-effort slider · status capsules that come and go · subagent face cards · permission mode colors · GLM Coding Plan quota ring
 
 [![License](https://img.shields.io/badge/license-MIT-2da442)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.7.3-4D6BFE)](package.json)
+[![Version](https://img.shields.io/badge/version-0.8.0-4D6BFE)](package.json)
 [![ZCode](https://img.shields.io/badge/ported%20from-ZCode%20(Apache--2.0)-8250df)](NOTICE.md)
 
 [简体中文](README.md) · **English**
@@ -30,7 +30,7 @@ It changes only one small area, around the input box. The rest of the interface 
 | | Feature | In one line |
 | --- | --- | --- |
 | 🎛️ | [Model picker](#model-picker) | Two panes for picking a model, a thought-effort slider, and a panel that does not budge while you switch |
-| ◔ | [Quota ring](#quota-ring) | See at a glance how much GLM Coding Plan quota is left; hover for details |
+| ◔ | [Quota ring](#quota-ring) | Two concentric rings for the 5-hour and weekly quota; hover for details |
 | ◉ | [Status capsules](#status-capsules) | Who is running and who is done; click for the roster and directories |
 | 😀 | [Subagent cards](#subagent-cards) | Every subagent you dispatch gets an animated card |
 | 🛡️ | [Permission mode colors](#permission-mode-colors) | Four permission modes, four colors |
@@ -46,7 +46,7 @@ Replaces the input box's built-in model selector: providers on the left, models 
 
 ## Quota ring
 
-When you are on a GLM Coding Plan, a ring appears to the left of the model picker, showing how much of the 5-hour window is used: green below 60%, amber from 60 to 85%, red above. Hover to open a panel with usage and reset times for the 5-hour, weekly and tool windows.
+When you are on a GLM Coding Plan, a pair of concentric rings appears to the left of the model picker: the outer ring is the 5-hour window, green below 60%, amber from 60 to 85%, red above; the inner ring is the weekly window, always blue until it turns amber at 60% and red at 85%. The number beside the rings is still the 5-hour percentage. Hover to open a panel with usage and reset times for the 5-hour, weekly and tool windows.
 
 <div align="center">
   <img src="assets/quota-ring-light.png" width="49%" alt="The quota ring and its hover panel" />
@@ -106,7 +106,7 @@ After installing, **restart DSH** and reload the page. Once uninstalled or disab
 ## Compatibility and limits
 
 - Built and tested on DeepSeek Harness 0.2.2-rc.5 (Desktop, Windows).
-- The quota ring appears only with a GLM Coding Plan, and the ring shows the usage of the 5-hour window.
+- The quota ring appears only with a GLM Coding Plan: the outer ring and the number are the 5-hour window, the inner ring is the weekly window.
 - The quota ring reads your GLM Coding Plan API key on this machine and uses it only to query the official usage endpoint; it is not sent anywhere else.
 - To give a subagent a different model, tick the allowed models under Subagents in the DSH settings and ask the agent to pick one when it dispatches; the plugin only shows the model, it does not switch it.
 

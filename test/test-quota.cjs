@@ -1,5 +1,5 @@
-// GLM Coding Plan 额度圆环与面板：只在 Coding Plan 路由下出现、两条路由的先后与回退、环的数字与弧长、
-// 三档颜色、面板的行与重置时间格式、stale / 错误 / 未配置各态、盒子恒定与面板不横移、用量页入口、
+// GLM Coding Plan 额度圆环与面板：只在 Coding Plan 路由下出现、两条路由的先后与回退、同心双环的数字与各自的弧长、
+// 两环各自的档位颜色、面板的行与重置时间格式、stale / 错误 / 未配置各态、盒子恒定与面板不横移、用量页入口、
 // 悬停 / 聚焦 / 点击三种打开方式、刷新节奏（活跃 / 闲置 / 隐藏 / 失败退避）。
 // 路由由 harness 的 window.fetch 替身接管（__h.fetch.set），绝不落到真实网络。
 'use strict';
@@ -9,10 +9,13 @@ const { motion } = require('./motion.cjs');
 const PRIMARY = '/api/dsh-zui/quota';
 const FALLBACK = '/api/glm-quota';
 const RING = '#model .dsc-quota';
-const C = 2 * Math.PI * 10;
+const C = 2 * Math.PI * 9.9; // 外环（5 小时）的周长：viewBox 24 里 r 9.9
+const CI = 2 * Math.PI * 5.6; // 内环（每周）的周长：r 5.6
 const GREEN = 'rgb(34, 197, 94)';
 const AMBER = 'rgb(245, 158, 11)';
 const RED = 'rgb(239, 68, 68)';
+const BLUE = 'rgb(65, 118, 230)'; // --dsw-alias-state-business-primary：内环 60% 之前的固定色
+const WHITE = 'rgb(255, 255, 255)';
 const SECONDARY = 'rgb(97, 102, 107)';
 const NEUTRAL = 'rgb(15, 17, 21)';
 const USAGE_URL = 'https://bigmodel.cn/coding-plan/personal/usage';
@@ -40,33 +43,56 @@ const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(exp
 const near = (a, b, tolerance = 0.01) => Math.abs(a - b) <= tolerance;
 
 // ---- 页面内取证 ----
+// 一环（.dsc-quota-ring-outer / -inner）的取证：组上的档位与颜色、弧本体（.dsc-quota-body）的长短与几何、轨道、弧上各层。
+const READ_BAND = `
+  const band = (name) => {
+    const group = svg.querySelector('.dsc-quota-ring-' + name);
+    const body = group.querySelector('.dsc-quota-body');
+    const track = group.querySelector('.dsc-quota-track');
+    const glow = group.querySelector('.dsc-quota-glow');
+    const shine = group.querySelector('.dsc-quota-shine');
+    const veil = group.querySelector('.dsc-quota-arc:not(.dsc-quota-glow):not(.dsc-quota-body):not(.dsc-quota-shine)');
+    const gradient = group.querySelector('linearGradient.dsc-quota-veil');
+    const bodyStyle = body ? getComputedStyle(body) : null;
+    const trackStyle = getComputedStyle(track);
+    return {
+      tone: group.dataset.tone || null, color: getComputedStyle(group).color,
+      stroke: bodyStyle ? bodyStyle.stroke : null, width: bodyStyle ? bodyStyle.strokeWidth : null,
+      dasharray: body ? body.getAttribute('stroke-dasharray') : null,
+      dashoffset: body ? Number(body.getAttribute('stroke-dashoffset')) : null,
+      cap: body ? body.getAttribute('stroke-linecap') : null, turn: body ? body.getAttribute('transform') : null,
+      r: body ? Number(body.getAttribute('r')) : null, at: body ? body.getAttribute('cx') + ',' + body.getAttribute('cy') : null,
+      track: { r: track.getAttribute('r'), stroke: trackStyle.stroke, width: trackStyle.strokeWidth, opacity: trackStyle.opacity },
+      // 弧上的其余三层（没有弧就一个都没有）：柔光、起笔的白（描边是渐变）、外缘高光线。
+      glow: glow ? { width: glow.getAttribute('stroke-width'), opacity: getComputedStyle(glow).opacity, stroke: getComputedStyle(glow).stroke, offset: Number(glow.getAttribute('stroke-dashoffset')) } : null,
+      veil: veil && gradient ? { id: gradient.id, offset: Number(veil.getAttribute('stroke-dashoffset')), stroke: veil.getAttribute('stroke'), width: veil.getAttribute('stroke-width'), stops: Array.from(gradient.querySelectorAll('stop')).map((stop) => stop.getAttribute('stop-opacity')), color: getComputedStyle(gradient.querySelector('stop')).stopColor, x1: gradient.getAttribute('x1'), y1: gradient.getAttribute('y1'), units: gradient.getAttribute('gradientUnits') } : null,
+      shine: shine ? { r: shine.getAttribute('r'), width: shine.getAttribute('stroke-width'), opacity: getComputedStyle(shine).opacity, stroke: getComputedStyle(shine).stroke, offset: Number(shine.getAttribute('stroke-dashoffset')) } : null,
+    };
+  };`;
 const READ_RING = `(() => {
   const el = document.querySelector(${JSON.stringify(RING)});
   if (!el) return null;
   const svg = el.querySelector('.dsc-quota-ring');
-  const arc = svg.querySelector('.dsc-quota-arc');
   const num = el.querySelector('.dsc-quota-num');
   const live = num.querySelector('span:not(.dsc-quota-num-ghost)');
   const box = el.getBoundingClientRect();
   const trigger = document.querySelector('#model .dsc-modeltrigger').getBoundingClientRect();
-  const track = svg.querySelector('circle');
-  const arcStyle = arc ? getComputedStyle(arc) : null;
+  ${READ_BAND}
+  const outer = band('outer');
+  const inner = band('inner');
   return {
     shown: live ? live.textContent : '', aria: el.getAttribute('aria-label'), title: el.getAttribute('title'),
     tone: el.dataset.tone || null, state: el.dataset.state, dim: el.dataset.dim || null, expanded: el.getAttribute('aria-expanded'),
     width: box.width, height: box.height, left: box.left, right: box.right,
     beforeTrigger: box.right <= trigger.left + 0.01,
     used: svg.dataset.used === undefined ? null : Number(svg.dataset.used),
-    dasharray: arc ? arc.getAttribute('stroke-dasharray') : null,
-    dashoffset: arc ? Number(arc.getAttribute('stroke-dashoffset')) : null,
-    stroke: arcStyle ? arcStyle.stroke : null,
-    arcOpacity: arcStyle ? arcStyle.opacity : null,
-    arcCap: arc ? arc.getAttribute('stroke-linecap') : null,
-    arcTurn: arc ? arc.getAttribute('transform') : null,
-    view: svg.getAttribute('viewBox'), size: svg.getBoundingClientRect().width,
+    week: svg.dataset.week === undefined ? null : Number(svg.dataset.week),
+    // dasharray / dashoffset / stroke / track：外环（5 小时）的，旧断言都落在这一环上；内环见 inner。
+    dasharray: outer.dasharray, dashoffset: outer.dashoffset, stroke: outer.stroke, track: outer.track,
+    view: svg.getAttribute('viewBox'), size: svg.getBoundingClientRect().width, hidden: svg.getAttribute('aria-hidden'),
     color: getComputedStyle(el).color, numColor: getComputedStyle(num).color, numDisplay: getComputedStyle(num).display,
     ringOpacity: getComputedStyle(svg).opacity,
-    track: { r: track.getAttribute('r'), stroke: getComputedStyle(track).strokeWidth, opacity: getComputedStyle(track).opacity },
+    outer, inner,
   };
 })()`;
 const READ_PANEL = `(() => {
@@ -168,34 +194,127 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     ring = await ringOf(page);
     check('configured:false on the primary only → the fallback still serves the data', ring && ring.shown === '21%' && same(urls(await fetches(page)), [PRIMARY, FALLBACK]), ring);
 
-    // ---- 环：数字 = 5 小时已用，弧长一致，几何借 ZCode context 环 ----
+    // ---- 同心双环：数字 = 5 小时已用；外环 5 小时、内环每周，弧长各按各的周长算 ----
     const fetchedAt = at(2026, 11, 29, 14, 32);
     await boot(page, { primary: ok([five(34, at(2026, 11, 29, 14, 5)), weekly(12), tool(3)], { fetchedAt }) });
     ring = await ringOf(page);
     check(
-      'ring number = 5-hour used percent (not weekly / tool); arc length = used share of the circumference',
-      ring && ring.shown === '34%' && ring.used === 34 && ring.dasharray === C + ' ' + C && near(ring.dashoffset, C * (1 - 0.34)) && ring.aria === 'GLM 额度：5 小时窗口已用 34%',
-      ring,
+      'ring number = 5-hour used percent (not weekly / tool); outer arc = used share of the outer circumference; aria names both windows',
+      ring && ring.shown === '34%' && ring.used === 34 && ring.week === 12 && ring.dasharray === C + ' ' + C && near(ring.dashoffset, C * (1 - 0.34)) && ring.aria === 'GLM 额度：5 小时已用 34%，每周已用 12%',
+      ring && { shown: ring.shown, used: ring.used, week: ring.week, dasharray: ring.dasharray, dashoffset: ring.dashoffset, aria: ring.aria },
     );
     check(
-      'ring geometry borrowed from the ZCode context ring: viewBox 24 / r 10 / stroke 4, track at .25, arc at .7, round caps, from 12 o’clock, 18px, sitting before the trigger',
-      ring && ring.view === '0 0 24 24' && ring.track.r === '10' && ring.track.stroke === '4px' && ring.track.opacity === '0.25' && ring.arcOpacity === '0.7' && ring.arcCap === 'round' && ring.arcTurn === 'rotate(-90 12 12)' && ring.size === 18 && ring.height === 28 && ring.width > 18 && ring.beforeTrigger,
-      ring && { view: ring.view, track: ring.track, arc: [ring.arcOpacity, ring.arcCap, ring.arcTurn], size: ring.size, height: ring.height },
+      'concentric double ring in a 20px box (viewBox 24): outer r 9.9 / inner r 5.6 around one centre, the same 3-unit stroke on both arcs and both tracks, tracks at .18, round caps from 12 o’clock; 28px capsule before the trigger',
+      ring && ring.view === '0 0 24 24' && ring.size === 20 && ring.height === 28 && ring.width > 20 && ring.beforeTrigger
+        && ring.outer.r === 9.9 && ring.inner.r === 5.6 && ring.outer.at === '12,12' && ring.inner.at === '12,12'
+        && ring.outer.width === '3px' && ring.inner.width === '3px' && ring.outer.track.width === '3px' && ring.inner.track.width === '3px'
+        && ring.outer.track.r === '9.9' && ring.inner.track.r === '5.6' && ring.outer.track.opacity === '0.18' && ring.inner.track.opacity === '0.18'
+        && ring.outer.cap === 'round' && ring.inner.cap === 'round' && ring.outer.turn === 'rotate(-90 12 12)' && ring.inner.turn === 'rotate(-90 12 12)',
+      ring && { view: ring.view, size: ring.size, height: ring.height, outer: { r: ring.outer.r, width: ring.outer.width, track: ring.outer.track }, inner: { r: ring.inner.r, width: ring.inner.width, track: ring.inner.track }, caps: [ring.outer.cap, ring.inner.cap], turns: [ring.outer.turn, ring.inner.turn] },
     );
+    check(
+      'both arcs are the same width (3 units = 2.5px at 20px), the inner one is not thinner',
+      ring && ring.outer.width === ring.inner.width && ring.outer.track.width === ring.inner.track.width && ring.outer.width === '3px' && ring.outer.glow.width === ring.inner.glow.width && ring.outer.shine.width === ring.inner.shine.width,
+      ring && { outer: ring.outer.width, inner: ring.inner.width },
+    );
+    check(
+      'inner arc = weekly share of its own circumference (dashoffset = CI × (1 − 12 / 100))',
+      ring && ring.inner.dasharray === CI + ' ' + CI && near(ring.inner.dashoffset, CI * (1 - 0.12)) && !near(ring.inner.dashoffset, ring.dashoffset, 1),
+      ring && { dasharray: ring.inner.dasharray, dashoffset: ring.inner.dashoffset },
+    );
+    for (const [fivePct, weekPct] of [[7, 96], [100, 40], [59, 60], [85, 85], [0, 100]]) {
+      await boot(page, { primary: ok([five(fivePct), weekly(weekPct)]) });
+      ring = await ringOf(page);
+      check(
+        `at 5-hour ${fivePct}% / weekly ${weekPct}%: outer dashoffset ${fivePct === 0 ? 'none (no arc)' : '= C × ' + (100 - fivePct) + '%'}, inner dashoffset = CI × ${100 - weekPct}%`,
+        ring && ring.used === fivePct && ring.week === weekPct && (fivePct === 0 ? ring.outer.dashoffset === null : near(ring.outer.dashoffset, C * (1 - fivePct / 100))) && near(ring.inner.dashoffset, CI * (1 - weekPct / 100)),
+        ring && { outer: ring.outer.dashoffset, inner: ring.inner.dashoffset },
+      );
+    }
     await boot(page, { primary: ok([five(0)]) });
     ring = await ringOf(page);
-    check('0% used → number 0%, no arc (a round cap would leave a dot)', ring && ring.shown === '0%' && ring.dashoffset === null && ring.dasharray === null, ring);
-    await boot(page, { primary: ok([five(150.4)]) });
+    check('0% used → number 0%, no arc on the outer ring (a round cap would leave a dot)', ring && ring.shown === '0%' && ring.outer.dashoffset === null && ring.outer.dasharray === null && ring.outer.glow === null, ring);
+    await boot(page, { primary: ok([five(150.4), weekly('240.9')]) });
     ring = await ringOf(page);
-    check('over-100 / fractional percentages clamp to 0–100 integers', ring && ring.shown === '100%' && ring.dashoffset === 0, ring);
+    check('over-100 / fractional percentages clamp to 0–100 integers on both rings (a full circle = dashoffset 0)', ring && ring.shown === '100%' && ring.dashoffset === 0 && ring.week === 100 && ring.inner.dashoffset === 0, ring);
 
-    // ---- 三档颜色（<60 绿、60–85 黄、≥85 红）----
+    // ---- 每周缺数据：内环只剩染成蓝色的淡轨道 ----
+    await boot(page, { primary: ok([five(34)]) });
+    ring = await ringOf(page);
+    check(
+      'weekly missing → the inner ring is a bare tinted track in its own colour (no arc, no glow, no highlight), the outer ring is unaffected, aria names the 5-hour window only',
+      ring && ring.week === null && ring.inner.dashoffset === null && ring.inner.glow === null && ring.inner.veil === null && ring.inner.shine === null && ring.inner.track.r === '5.6' && ring.inner.track.stroke === BLUE && near(ring.outer.dashoffset, C * 0.66) && ring.aria === 'GLM 额度：5 小时窗口已用 34%',
+      ring && { week: ring.week, inner: ring.inner, aria: ring.aria },
+    );
+    await boot(page, { primary: ok([five(34), weekly(undefined)]) });
+    ring = await ringOf(page);
+    check('weekly window present but without a percentage → no inner arc either (data-week absent)', ring && ring.week === null && ring.inner.dashoffset === null && ring.shown === '34%' && ring.aria === 'GLM 额度：5 小时窗口已用 34%', ring && { week: ring.week, inner: ring.inner.dashoffset, aria: ring.aria });
+    await boot(page, { primary: ok([five(34), weekly(0)]) });
+    ring = await ringOf(page);
+    check('weekly at 0% → no inner arc (a round cap would leave a dot); data-week 0', ring && ring.week === 0 && ring.inner.dashoffset === null && ring.inner.track.stroke === BLUE && ring.shown === '34%', ring && { week: ring.week, inner: ring.inner.dashoffset });
+
+    // ---- 三档颜色：外环跟 5 小时（<60 绿、60–85 黄、≥85 红），数字照旧 ----
     const toneCases = [[34, 'ok', GREEN, SECONDARY], [59, 'ok', GREEN, SECONDARY], [60, 'warn', AMBER, AMBER], [84, 'warn', AMBER, AMBER], [85, 'error', RED, RED], [100, 'error', RED, RED]];
     for (const [pct, tone, stroke, number] of toneCases) {
-      await boot(page, { primary: ok([five(pct)]) });
+      await boot(page, { primary: ok([five(pct), weekly(12)]) });
       ring = await ringOf(page);
-      check(`tone at ${pct}% → ${tone}: ring stroke ${stroke}, number ${number === stroke ? 'follows' : 'stays neutral'}`, ring && ring.tone === tone && ring.stroke === stroke && ring.numColor === number, ring && { tone: ring.tone, stroke: ring.stroke, numColor: ring.numColor });
+      check(`tone at ${pct}% → ${tone}: outer ring stroke ${stroke} (arc and track), number ${number === stroke ? 'follows' : 'stays neutral'}, inner ring stays blue`, ring && ring.tone === tone && ring.outer.tone === tone && ring.stroke === stroke && ring.outer.track.stroke === stroke && ring.inner.stroke === BLUE && ring.numColor === number, ring && { tone: ring.tone, stroke: ring.stroke, inner: ring.inner.stroke, numColor: ring.numColor });
     }
+
+    // ---- 两环颜色各自独立：内环每周 60% 之前固定蓝，60% 转黄、85% 转红；外环不跟着每周变 ----
+    for (const [pct, tone, color] of [[40, 'ok', BLUE], [59, 'ok', BLUE], [60, 'warn', AMBER], [72, 'warn', AMBER], [84, 'warn', AMBER], [85, 'error', RED]]) {
+      await boot(page, { primary: ok([five(34), weekly(pct)]) });
+      ring = await ringOf(page);
+      check(`weekly at ${pct}% → ${tone}: inner ring ${color} (arc and track) while the outer ring stays green and the number neutral`, ring && ring.inner.tone === tone && ring.inner.stroke === color && ring.inner.track.stroke === color && ring.outer.tone === 'ok' && ring.outer.stroke === GREEN && ring.outer.track.stroke === GREEN && ring.numColor === SECONDARY, ring && { inner: [ring.inner.tone, ring.inner.stroke], outer: ring.outer.stroke });
+    }
+    for (const [fivePct, weekPct, outer, inner] of [[91, 40, RED, BLUE], [72, 86, AMBER, RED], [34, 100, GREEN, RED], [100, 12, RED, BLUE]]) {
+      await boot(page, { primary: ok([five(fivePct), weekly(weekPct)]) });
+      ring = await ringOf(page);
+      check(`5-hour ${fivePct}% / weekly ${weekPct}% → outer ${outer}, inner ${inner}: neither ring borrows the other’s colour, the number follows the 5-hour tone only`, ring && ring.outer.stroke === outer && ring.inner.stroke === inner && ring.numColor === (fivePct >= 60 ? outer : SECONDARY), ring && { outer: ring.outer.stroke, inner: ring.inner.stroke, numColor: ring.numColor });
+    }
+
+    // ---- 水润质感（照 A2）：弧底下加宽的柔光、起笔渐隐的白、外缘一道细高光线；轨道染同色淡底 ----
+    await boot(page, { primary: ok([five(34), weekly(12)]) });
+    ring = await ringOf(page);
+    const sameGlow = (side, color) => side.glow && near(Number(side.glow.width), 4.5) && side.glow.opacity === '0.16' && side.glow.stroke === color && near(side.glow.offset, side.dashoffset);
+    const sameShine = (side, radius) => side.shine && near(Number(side.shine.r), radius, 1e-6) && near(Number(side.shine.width), 0.9, 1e-6) && side.shine.opacity === '0.28' && side.shine.stroke === WHITE && near(side.shine.offset, side.dashoffset);
+    check(
+      'every arc carries the aqua finish: a glow 1.5 wider at .16 under it, a white highlight fading .35 → 0 over the first 60° on top, a 0.3-stroke-wide shine at .28 hugging the outer edge — glow and shine exactly as long as the arc',
+      ring && sameGlow(ring.outer, GREEN) && sameGlow(ring.inner, BLUE) && sameShine(ring.outer, 10.62) && sameShine(ring.inner, 6.32)
+        && ring.outer.veil && ring.outer.veil.stroke === 'url(#' + ring.outer.veil.id + ')' && ring.outer.veil.units === 'userSpaceOnUse' && ring.outer.veil.width === '3' && same(ring.outer.veil.stops, ['0.35', '0']) && ring.outer.veil.color === WHITE
+        && ring.outer.veil.x1 === '21.9' && ring.outer.veil.y1 === '12' && near(ring.outer.veil.offset, C * (1 - 60 / 360))
+        && ring.inner.veil && ring.inner.veil.stroke === 'url(#' + ring.inner.veil.id + ')' && near(ring.inner.veil.offset, CI * (1 - 0.12)) && ring.inner.veil.x1 === '17.6'
+        && ring.outer.veil.id !== ring.inner.veil.id && ring.hidden === 'true',
+      ring && { outer: { glow: ring.outer.glow, veil: ring.outer.veil, shine: ring.outer.shine }, inner: { glow: ring.inner.glow, veil: ring.inner.veil, shine: ring.inner.shine } },
+    );
+    await boot(page, { primary: ok([five(90), weekly(90)]) });
+    ring = await ringOf(page);
+    check('a long arc keeps the highlight to its first 60° (16.7% of the circumference); the rest of the arc is solid', ring && near(ring.outer.veil.offset, C * (1 - 60 / 360)) && near(ring.outer.dashoffset, C * 0.1) && near(ring.inner.veil.offset, CI * (1 - 60 / 360)) && near(ring.inner.dashoffset, CI * 0.1), ring && { outer: [ring.outer.veil.offset, ring.outer.dashoffset], inner: [ring.inner.veil.offset, ring.inner.dashoffset] });
+    const ease = () => page.evaluate(`(() => { const style = getComputedStyle(document.querySelector(${JSON.stringify(RING + ' .dsc-quota-ring-outer .dsc-quota-body')})); return style.transitionProperty + ' ' + style.transitionDuration; })()`);
+    const eased = await ease();
+    await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const reduced = await ringOf(page);
+    const reducedEase = await ease();
+    await page.send('Emulation.setEmulatedMedia', { features: [] });
+    check('arcs ease stroke-dashoffset over 300ms; prefers-reduced-motion drops that transition only — the glow, highlight and shine stay', eased === 'stroke-dashoffset 0.3s' && reducedEase.endsWith(' 0s') && Boolean(reduced && reduced.inner.glow && reduced.inner.veil && reduced.inner.shine && reduced.outer.glow) && (await ease()) === eased, { eased, reducedEase });
+
+    // ---- 过渡：数据一变，两环的弧长各走 300ms 的 stroke-dashoffset 过渡 ----
+    await boot(page, { primary: ok([five(34), weekly(12)]) });
+    await openPanel(page);
+    await page.evaluate(`window.__h.fetch.set(${JSON.stringify(PRIMARY)}, ${JSON.stringify(spec(ok([five(90), weekly(70)])))})`);
+    await page.evaluate("document.querySelector('.dsc-popover .dsc-quota-refresh').click()");
+    await page.waitFor(`document.querySelector(${JSON.stringify(RING + ' .dsc-quota-ring')}).dataset.used === '90'`, 5000);
+    await sleep(120);
+    const offsets = () => page.evaluate(`(() => { const read = (name) => parseFloat(getComputedStyle(document.querySelector(${JSON.stringify(RING)} + ' .dsc-quota-ring-' + name + ' .dsc-quota-body')).strokeDashoffset); return { outer: read('outer'), inner: read('inner') }; })()`);
+    const midway = await offsets();
+    await sleep(600);
+    const settled = await offsets();
+    await closePanel(page);
+    check(
+      'both arcs animate: 120ms after the data changes each dashoffset is still between its old and new value, then lands on the new one (C × 10% / CI × 30%)',
+      midway.outer < C * 0.66 - 0.5 && midway.outer > C * 0.1 + 0.5 && midway.inner < CI * 0.88 - 0.5 && midway.inner > CI * 0.3 + 0.5 && near(settled.outer, C * 0.1) && near(settled.inner, CI * 0.3),
+      { midway, settled },
+    );
 
     // ---- 面板：三行与重置时间格式 ----
     const now = new Date();
@@ -231,11 +350,17 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     panel = await panelOf(page);
     ring = await ringOf(page);
     check(
-      'en: labels, reset phrases, status line, badge and aria all read English',
-      panel && panel.title === 'GLM quota' && same(panel.rows.map((row) => [row.label, row.reset]), [['5 hours', 'Resets 02:30'], ['Weekly', 'Resets Dec 1']]) && panel.status === 'Updated ' + new Date(fetchedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) && panel.badge === 'Max' && ring.aria === 'GLM quota: 34% of the 5-hour window used',
+      'en: labels, reset phrases, status line, badge and aria all read English (both windows in the aria)',
+      panel && panel.title === 'GLM quota' && same(panel.rows.map((row) => [row.label, row.reset]), [['5 hours', 'Resets 02:30'], ['Weekly', 'Resets Dec 1']]) && panel.status === 'Updated ' + new Date(fetchedAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) && panel.badge === 'Max' && ring.aria === 'GLM quota: 34% of the 5-hour window used, 12% of the weekly window used',
       { panel, aria: ring && ring.aria },
     );
     await closePanel(page);
+    await boot(page, { primary: ok([five(61), weekly(88)]) });
+    ring = await ringOf(page);
+    check('en: the aria carries both percentages at their current values (61% / 88%)', ring && ring.aria === 'GLM quota: 61% of the 5-hour window used, 88% of the weekly window used' && ring.outer.tone === 'warn' && ring.inner.tone === 'error', ring && ring.aria);
+    await boot(page, { primary: ok([five(34)]) });
+    ring = await ringOf(page);
+    check('en: weekly missing → the aria names the 5-hour window only', ring && ring.aria === 'GLM quota: 34% of the 5-hour window used', ring && ring.aria);
     await page.evaluate("window.__h.lang = 'zh'");
 
     // ---- 缺什么就不画什么 ----
@@ -259,7 +384,7 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     check('ok payload with no recognised window → nothing to show, no ring', (await ringOf(page)) === null);
     await boot(page, { primary: ok([weekly(12), tool(3)]) });
     ring = await ringOf(page);
-    check('weekly / tool only → a neutral ring without a number (the 5-hour window is the ring’s subject)', ring && ring.shown === '' && ring.tone === null && ring.dashoffset === null && ring.dim === null && ring.aria === 'GLM 额度', ring);
+    check('weekly / tool only → the outer ring is a bare green track, the inner ring carries the weekly arc (CI × 12%), no number and a plain aria (the 5-hour window is the ring’s subject)', ring && ring.shown === '' && ring.tone === null && ring.used === null && ring.outer.dashoffset === null && ring.outer.glow === null && ring.outer.track.stroke === GREEN && near(ring.inner.dashoffset, CI * 0.88) && ring.inner.stroke === BLUE && ring.week === 12 && ring.dim === null && ring.aria === 'GLM 额度', ring && { outer: ring.outer, inner: { dashoffset: ring.inner.dashoffset, stroke: ring.inner.stroke }, aria: ring.aria });
 
     // ---- stale / 错误 ----
     await boot(page, { primary: ok([five(34, crossDay), weekly(12)], { fetchedAt, cached: true, stale: true, lastError: 'upstream HTTP 500' }) });
@@ -276,7 +401,7 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     ]) {
       await boot(page, { primary: route });
       ring = await ringOf(page);
-      check(`error with no snapshot (${label}) → dim ring + “!”, title = the error, no arc`, ring && ring.state === 'error' && ring.dim === 'true' && ring.ringOpacity === '0.45' && ring.shown === '!' && ring.title === '额度查询失败：' + message && ring.dashoffset === null, ring && { state: ring.state, shown: ring.shown, title: ring.title });
+      check(`error with no snapshot (${label}) → both rings dimmed to bare tinted tracks, “!”, title = the error, no arc`, ring && ring.state === 'error' && ring.dim === 'true' && ring.ringOpacity === '0.45' && ring.shown === '!' && ring.title === '额度查询失败：' + message && ring.outer.dashoffset === null && ring.inner.dashoffset === null && ring.outer.track.stroke === GREEN && ring.inner.track.stroke === BLUE, ring && { state: ring.state, shown: ring.shown, title: ring.title });
       await openPanel(page);
       panel = await panelOf(page);
       check(`…its panel shows the ${label} as an alert, with refresh and the usage-page link`, panel && panel.errorRole === 'alert' && panel.status === '额度查询失败：' + message && panel.rows.length === 0 && panel.refresh.svg && panel.link.text === '打开官方用量页', panel);
@@ -292,7 +417,7 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     const released = await page.evaluate(`window.__h.fetch.release(${JSON.stringify(PRIMARY)})`);
     await page.waitFor(`Boolean(document.querySelector(${JSON.stringify(RING + ' .dsc-quota-arc')}))`);
     const loaded = await ringOf(page);
-    check('loading (first fetch in flight) → dim ring without a number, in a box exactly as wide as with one', released === 1 && loading.state === 'loading' && loading.dim === 'true' && loading.shown === '' && loading.ringOpacity === '0.45' && loading.aria === 'GLM 额度' && loaded.shown === '34%' && same(boxOf(loading), boxOf(loaded)), { loading: boxOf(loading), loaded: boxOf(loaded) });
+    check('loading (first fetch in flight) → both rings dimmed to bare tinted tracks (green / blue), no number, in a box exactly as wide as with one', released === 1 && loading.state === 'loading' && loading.dim === 'true' && loading.shown === '' && loading.ringOpacity === '0.45' && loading.outer.dashoffset === null && loading.inner.dashoffset === null && loading.outer.track.stroke === GREEN && loading.inner.track.stroke === BLUE && loading.aria === 'GLM 额度' && loaded.shown === '34%' && same(boxOf(loading), boxOf(loaded)), { loading: boxOf(loading), loaded: boxOf(loaded) });
     // 挂起的规格用完即换回普通应答（否则打开面板的那次请求也会被挂住）。
     await page.evaluate(`window.__h.fetch.set(${JSON.stringify(PRIMARY)}, ${JSON.stringify(spec(ok([five(34, crossDay), weekly(12), tool(3)], { level: 'pro' })))})`);
     const before = await ringOf(page);
@@ -322,7 +447,7 @@ const boxOf = ({ width, height, left, right }) => ({ width, height, left, right 
     await page.evaluate("document.querySelector('.dsc-popover .dsc-quota-refresh').click()");
     await sleep(500);
     const narrowAfter = await ringOf(page);
-    check('narrow composer (≤ 420px row): number hidden, ring-only box, same box after the data changes; panel stays inside the viewport', narrow.numDisplay === 'none' && narrow.width < before.width && near(narrow.width, 27, 1) && same(boxOf(narrow), boxOf(narrowAfter)) && narrowPanel.rect.left >= 12 && narrowPanel.rect.right <= 430 - 12, { wide: boxOf(before), narrow: boxOf(narrow), narrowAfter: boxOf(narrowAfter), pop: narrowPanel.rect });
+    check('narrow composer (≤ 420px row): number hidden, a 29px ring-only box holding both rings, same box after the data changes; panel stays inside the viewport', narrow.numDisplay === 'none' && narrow.width < before.width && near(narrow.width, 29, 0.5) && narrow.size === 20 && narrow.outer.track.r === '9.9' && narrow.inner.track.r === '5.6' && narrow.outer.dashoffset !== null && narrow.inner.dashoffset !== null && same(boxOf(narrow), boxOf(narrowAfter)) && narrowPanel.rect.left >= 12 && narrowPanel.rect.right <= 430 - 12, { wide: boxOf(before), narrow: boxOf(narrow), narrowAfter: boxOf(narrowAfter), pop: narrowPanel.rect });
     // 很长的模型名 + 窄窗口：触发器照旧向左变宽（超长名字溢出卡片是既有行为，与改动前一致，这里不管）；
     // 圆环盒子不变、仍完整在触发器左侧。
     const LONG_NAME = 'GLM-4.6-Plus-Preview-Extra-Long-Model-Name';

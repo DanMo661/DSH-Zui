@@ -9,7 +9,7 @@
 模型选择双栏面板与思考强度滑杆 · 会出会退的状态胶囊 · 子智能体表情卡片 · 权限模式配色 · GLM Coding Plan 额度圆环
 
 [![License](https://img.shields.io/badge/license-MIT-2da442)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.7.3-4D6BFE)](package.json)
+[![Version](https://img.shields.io/badge/version-0.8.0-4D6BFE)](package.json)
 [![ZCode](https://img.shields.io/badge/ported%20from-ZCode%20(Apache--2.0)-8250df)](NOTICE.md)
 
 **简体中文** · [English](README.en.md)
@@ -30,7 +30,7 @@
 | | 功能 | 一句话 |
 | --- | --- | --- |
 | 🎛️ | [模型选择面板](#模型选择面板) | 双栏选模型，带思考强度滑杆，切换时纹丝不动 |
-| ◔ | [额度圆环](#额度圆环) | 一眼看到 GLM Coding Plan 还剩多少，悬停看详情 |
+| ◔ | [额度圆环](#额度圆环) | 同心双环看 5 小时和每周的用量，悬停看详情 |
 | ◉ | [状态胶囊](#状态胶囊) | 谁在跑、谁做完了，点开是名册和目录 |
 | 😀 | [子智能体卡片](#子智能体卡片) | 派出去的每个子智能体都有一张会动的卡片 |
 | 🛡️ | [权限模式配色](#权限模式配色) | 四种权限模式四种颜色 |
@@ -46,7 +46,7 @@
 
 ## 额度圆环
 
-用 GLM Coding Plan 时，模型选择器左边多一个圆环，显示 5 小时窗口的已用百分比：低于 60% 绿，60–85% 黄，85% 以上红。鼠标悬停展开面板，看 5 小时、每周、工具三个窗口的用量和重置时间。
+用 GLM Coding Plan 时，模型选择器左边多一组同心双环：外环是 5 小时的已用比例，低于 60% 绿、60–85% 黄、85% 以上红；内环是每周的已用比例，固定蓝色，用到 60% 才转黄、85% 转红。环边的数字仍是 5 小时的百分比。鼠标悬停展开面板，看 5 小时、每周、工具三个窗口的用量和重置时间。
 
 <div align="center">
   <img src="assets/quota-ring-light.png" width="49%" alt="额度圆环与悬浮面板" />
@@ -106,7 +106,7 @@ dsh plugin --profile desktop add github:DanMo661/DSH-Zui
 ## 兼容性与限制
 
 - 在 DeepSeek Harness 0.2.2-rc.5（Desktop，Windows）上开发并实测。
-- 额度圆环只在 GLM Coding Plan 下出现，圆环上显示的是 5 小时窗口的用量。
+- 额度圆环只在 GLM Coding Plan 下出现：外环和数字是 5 小时窗口的用量，内环是每周的用量。
 - 额度圆环会在本机读取 GLM Coding Plan 的 API Key，只用于向智谱官方接口查询用量，不会发往别处。
 - 想让子智能体用别的模型，在 DSH 设置的「子智能体」里勾选授权的模型，再让 Agent 派发时指定；插件只负责显示，不提供切换。
 
