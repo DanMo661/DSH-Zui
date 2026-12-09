@@ -9,7 +9,7 @@
 模型选择双栏面板与思考强度滑杆 · 会出会退的状态胶囊 · 子智能体表情卡片 · 权限模式配色 · GLM Coding Plan 额度圆环
 
 [![License](https://img.shields.io/badge/license-MIT-2da442)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.2-4D6BFE)](package.json)
+[![Version](https://img.shields.io/badge/version-0.8.3-4D6BFE)](package.json)
 [![ZCode](https://img.shields.io/badge/ported%20from-ZCode%20(Apache--2.0)-8250df)](NOTICE.md)
 
 **简体中文** · [English](README.en.md)

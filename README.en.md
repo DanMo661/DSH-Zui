@@ -9,7 +9,7 @@
 Two-pane model picker with a thought-effort slider · status capsules that come and go · subagent face cards · permission mode colors · GLM Coding Plan quota ring
 
 [![License](https://img.shields.io/badge/license-MIT-2da442)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.8.2-4D6BFE)](package.json)
+[![Version](https://img.shields.io/badge/version-0.8.3-4D6BFE)](package.json)
 [![ZCode](https://img.shields.io/badge/ported%20from-ZCode%20(Apache--2.0)-8250df)](NOTICE.md)
 
 [简体中文](README.md) · **English**

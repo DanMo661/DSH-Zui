@@ -17,7 +17,34 @@
   var listeners = new Set();
   var localeRegistry = {};
   var slotEntries = [];
-  var calls = { job: [], session: [], select: [], model: [], fetch: [], links: [] };
+  var calls = { job: [], session: [], select: [], model: [], fetch: [], links: [], team: [] };
+
+  // ---- remote.agentTeams 替身：模型面板底部「启用智能体团队协作」开关的对端（官方 setEnabled(sessionId, enabled)）----
+  // 每次调用记进 __h.calls.team：[sessionId, enabled]。应答由 __h.team.respond(spec) 配置，缺省 { result: { ok: true } }：
+  //   { result }            原样返回——RemoteResult 形状：{ ok: true }，或失败 { ok: false, error: { message } }（失败不 reject）
+  //   { reject }            返回拒绝的 Promise：给 Error 实例原样用，给字符串包成 Error
+  //   { throw }             同步抛错：给 Error 实例原样抛，给字符串包成 TypeError（真机上让开关卡死的就是这一条）
+  //   { hold: true, then }  挂起到 __h.team.release() 才按 then（缺省 { result: { ok: true } }）应答——造「在途」
+  // 传 null 恢复缺省。替身不动投影：开关的状态读的是 agentTeam 投影，由用例自己 __h.set。
+  var teamRespond = null;
+  var teamHeld = [];
+  var agentTeamsService = {
+    setEnabled: function (sessionId, enabled) {
+      calls.team.push([sessionId, enabled]);
+      const respond = (spec) => {
+        if (spec.throw) throw typeof spec.throw === 'string' ? new TypeError(spec.throw) : spec.throw;
+        if (spec.reject) return Promise.reject(typeof spec.reject === 'string' ? new Error(spec.reject) : spec.reject);
+        return Promise.resolve(spec.result);
+      };
+      const spec = teamRespond || {};
+      if (spec.hold) {
+        return new Promise((resolve) => {
+          teamHeld.push({ fire: () => resolve(respond(spec.then || { result: { ok: true } })) });
+        });
+      }
+      return respond(spec);
+    },
+  };
 
   // ---- 模型目录替身：与宿主 modelDirectories.directoryFor(sessionId) 的返回同形 { store, load, select } ----
   var effortLevels = [
@@ -151,7 +178,11 @@
   }
   var services = {
     jobs: null,
-    remote: { subagents: { interruptByUser: function (id) { calls.session.push(['stop', id]); return Promise.resolve({ accepted: true }); } } },
+    remote: {
+      subagents: { interruptByUser: function (id) { calls.session.push(['stop', id]); return Promise.resolve({ accepted: true }); } },
+      // 命名空间 remote.agentTeams（与宿主同一个带点的服务名）：模型面板的团队开关靠它接线。
+      agentTeams: agentTeamsService,
+    },
     sidebarRight: {
       openResource: function (resource, options) {
         checkSidebarAddress(resource, options);
@@ -171,7 +202,8 @@
       conversation: null,
       rows: {},
       permissions: undefined,
-      // agentTeam 投影在场 → 面板底部出现团队协作开关（缺席时开关不画）。
+      // agentTeam 投影在场、且 remote.agentTeams 服务到位（真实接线，见 services.remote.agentTeams）→ 面板底部出现
+      // 团队协作开关；缺任何一样都不画。
       agentTeam: { enabled: false },
     };
   }
@@ -231,8 +263,48 @@
   };
   services.jobs = jobsService;
   // #nojobs：插件加载时 jobs 服务缺席，之后由 window.__h.provide('jobs') 模拟「服务晚到」。
+  // #noteams：宿主上没有 remote.agentTeams（官方 agent-team 不在）——团队开关不画，模型面板其余照常；
+  //           之后同样可以 __h.provide('remote.agentTeams') 模拟晚到。
   var pendingInject = {};
   if (location.hash === '#nojobs') services.jobs = null;
+  if (location.hash === '#noteams') services.remote.agentTeams = null;
+
+  // ---- ctx.inject 替身：与 cordis 的可选服务注入同形——名字到位就带真实替身调用回调，缺席给空对象 ----
+  // （真 cordis 是「名单齐了才跑回调、少了谁就卸掉」；对「缺席即当作 undefined」的插件代码，两种语义结果相同。）
+  // 名字可以是带点的命名空间：'remote.agentTeams' → services.remote.agentTeams。
+  // 记下每次注入的名单与回调（键 = 名单），供 __h.provide / __h.withdraw 模拟服务晚到与撤离：先跑上一次的 disposer，
+  // 再按现在的服务状态重跑名单里带着这个服务的回调（与 cordis 作用域重入同义）。
+  function serviceAt(name) {
+    return name.split('.').reduce(function (current, part) {
+      return current === undefined || current === null ? undefined : current[part];
+    }, services);
+  }
+  function scopeFor(names) {
+    var scope = {};
+    names.forEach(function (name) {
+      scope[name] = serviceAt(name) || {};
+    });
+    return scope;
+  }
+  function runInject(names, cb) {
+    var dispose = cb(scopeFor(names));
+    var finish = typeof dispose === 'function' ? dispose : function () {};
+    pendingInject[names.join('+')] = { names: names, cb: cb, dispose: finish };
+    return finish;
+  }
+  function reenter(name, service) {
+    const records = Object.keys(pendingInject).map((key) => pendingInject[key]).filter((rec) => rec.names.indexOf(name) !== -1);
+    if (records.length === 0) return false;
+    const parts = name.split('.');
+    let target = services;
+    for (let i = 0; i < parts.length - 1; i += 1) target = target[parts[i]];
+    target[parts[parts.length - 1]] = service;
+    records.forEach((rec) => {
+      rec.dispose();
+      rec.dispose = runInject(rec.names, rec.cb);
+    });
+    return true;
+  }
 
   // ---- window.fetch 替身：额度路由按路径编程应答，没编程的一律 404；绝不落到真实网络 ----
   // （测试页是 file://，真 fetch 也只会抛错，这里要的是确定性。）
@@ -357,17 +429,9 @@
     sidebarRight: services.sidebarRight,
     // 可选服务 modelDirectories 的直接读取（名册行上的模型标签用它把型号 id 翻成显示名）；__h.directoryFor 可临时替换。
     modelDirectories: services.modelDirectories,
-    // 与 cordis 的可选服务注入同形：名字到位就带真实替身调用回调，缺席给空对象。
-    // 记下每个名字的回调，供 __h.provide / __h.withdraw 模拟服务晚到与撤离（会先跑上一次的 disposer）。
+    // 可选服务注入（见 runInject）：名字到位就带真实替身调用回调，缺席给空对象；名字可以带点（'remote.agentTeams'）。
     inject: function (names, cb) {
-      var scope = {};
-      names.forEach(function (name) {
-        scope[name] = services[name] || {};
-      });
-      var dispose = cb(scope);
-      var finish = typeof dispose === 'function' ? dispose : function () {};
-      pendingInject[names.join('+')] = { cb: cb, dispose: finish };
-      return finish;
+      return runInject(names, cb);
     },
   };
 
@@ -582,7 +646,8 @@
     // 否则「面板里的日期跟着界面语言走」这条回归在测试台里永远测不出来。
     delete props.lang;
     props.locked = Boolean(window.__h && window.__h.locked);
-    props.onTeamToggle = function () {};
+    // 这里不替座位补 onTeamToggle：团队开关的接线必须走真实的 apply(ctx)（remote.agentTeams 注入 → 座位 → ModelSeat）。
+    // 旧测试台在这里塞过一个空函数，开关画得出来、却谁都测不到「一点就卡死」。
     if (entry) props.t = ctx.locale.bind(entry.options.locale);
     return h(
       'div',
@@ -641,8 +706,9 @@
     if (dockEntry) dockProps.t = ctx.locale.bind(dockEntry.options.locale);
     var permProps = Object.assign({}, base, { locked: locked });
     if (permSelf) permProps.t = ctx.locale.bind(permSelf.options.locale);
-    // 模型座位：标准 kit + 条目自己 inject 的结果，t 绑条目的 locale（与 Model 场景同一套约定，没有界面语言）。
-    var modelProps = Object.assign({}, base, { locked: locked, onTeamToggle: function () {} });
+    // 模型座位：标准 kit + 条目自己 inject 的结果，t 绑条目的 locale（与 Model 场景同一套约定，没有界面语言，
+    // 也不替座位补 onTeamToggle——团队开关同样走真实接线）。
+    var modelProps = Object.assign({}, base, { locked: locked });
     delete modelProps.lang;
     if (modelEntry) modelProps.t = ctx.locale.bind(modelEntry.options.locale);
     return h(
@@ -850,6 +916,7 @@
       calls.select.length = 0;
       calls.fetch.length = 0;
       calls.links.length = 0;
+      calls.team.length = 0;
       emit();
     },
     set: function (patch) {
@@ -938,6 +1005,19 @@
       document.body.appendChild(bar);
       return { left: box.right - inset - 6, top, width: 6, height: thumb };
     },
+    // remote.agentTeams.setEnabled 的应答编程（规格见 agentTeamsService）。respond(null) 恢复缺省 { ok: true }；
+    // release() 放行挂起中的调用，返回放行了几次。
+    team: {
+      respond: function (spec) {
+        teamRespond = spec || null;
+      },
+      release: function () {
+        const due = teamHeld;
+        teamHeld = [];
+        due.forEach((held) => held.fire());
+        return due.length;
+      },
+    },
     fetch: {
       set: function (path, spec) { fetchRoutes[path] = spec; },
       clear: function () { fetchRoutes = Object.create(null); },
@@ -971,22 +1051,14 @@
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return state; } });
       document.dispatchEvent(new Event('visibilitychange'));
     },
-    // jobs 服务晚到 / 撤离：先跑上一次注入的 disposer，再按现在的服务状态重新注入（与 cordis 作用域重入同义）。
+    // 可选服务晚到 / 撤离（见 reenter）：先跑上一次注入的 disposer，再按现在的服务状态重新注入（与 cordis 作用域重入同义）。
+    // 名字可以带点：__h.provide('jobs')、__h.provide('remote.agentTeams')（各自用对应的替身）、__h.withdraw('remote.agentTeams')。
     provide: function (name) {
-      var rec = pendingInject[name];
-      if (!rec) return false;
-      rec.dispose();
-      services[name] = jobsService;
-      rec.dispose = rec.cb((function () { var s = {}; s[name] = jobsService; return s; })());
-      return true;
+      const stubs = { jobs: jobsService, 'remote.agentTeams': agentTeamsService };
+      return Object.prototype.hasOwnProperty.call(stubs, name) ? reenter(name, stubs[name]) : false;
     },
     withdraw: function (name) {
-      var rec = pendingInject[name];
-      if (!rec) return false;
-      rec.dispose();
-      services[name] = null;
-      rec.dispose = rec.cb((function () { var s = {}; s[name] = {}; return s; })());
-      return true;
+      return reenter(name, null);
     },
     // 把 dropHost 撤掉的宿主权限条目恢复在场。
     restoreHost: function () {

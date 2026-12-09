@@ -19,7 +19,7 @@
  *   在派发子代理的那一步渲染带实时头像与计时的卡片；派发瞬间卡片到场（ZCode .wf-arrive）。
  * - 权限模式配色：在 `conversation.input.permission` 的同一选举格里包一层宿主自己的触发器，
  *   按 ZCode display.tsx 的规则给「完全权限」等着色（见 renderPermissionSeat）。
- * - 模型座位：接管 `conversation.input.model`，ZCode 双栏面板 + 思考强度滑杆（见 ModelSeat）。
+ * - 模型座位：接管 `conversation.input.model`，ZCode 双栏面板 + 思考强度滑杆 + 团队协作开关（见 ModelSeat）。
  * - 额度圆环：模型触发器左侧，5 小时窗口的已用百分比（环的几何借 ZCode 的 context 环）；悬停 / 聚焦 /
  *   点击打开额度面板（5 小时 / 每周 / 工具）。只在当前模型走 GLM Coding Plan 路由时出现，其余 provider 零请求。
  *
@@ -43,6 +43,7 @@
  * - `useConversation(s => s.views.get("chat"))`   对话节点里的 workflow-run / 工具调用记录，
  *                                                 以及回合时间线（timeline：每个回合的起止与状态）
  * - `ctx.jobs`（可选）                             后台任务名册
+ * - `remote.agentTeams.setEnabled`（可选）         模型面板底部团队协作开关的写入（官方同名 RPC；服务不在的宿主上不画开关）
  *
  * 视觉与动效参考 ZCode（Apache-2.0，见 NOTICE.md）。
  */
@@ -154,6 +155,7 @@
       'model.providers': '模型服务',
       'model.models': '模型',
       'team.toggle': '启用智能体团队协作',
+      'team.failed': '无法保存智能体团队协作设置，请重试',
       'trigger.request': '收到执行请求',
       'trigger.continue': '收到继续请求',
       'trigger.goal': '继续执行目标',
@@ -257,6 +259,7 @@
       'model.providers': 'Providers',
       'model.models': 'Models',
       'team.toggle': 'Enable agent team collaboration',
+      'team.failed': 'Could not save the agent team setting. Try again.',
       'trigger.request': 'Received a run request',
       'trigger.continue': 'Received a continue request',
       'trigger.goal': 'Goal continuation',
@@ -2743,6 +2746,28 @@
         );
       }
 
+      /**
+       * 团队协作开关的提交（契约同官方 dsh-client-ui-agent-team 的 selectTeamMode）：
+       * 成功返回 null，否则返回给用户看的失败文字。宿主的 setEnabled 失败时返回 { ok:false, error }、不 reject；
+       * 失败返回、reject、同步抛错三条路在这里就统一收成文字——调用方拿到的 Promise 永远兑现。
+       * 'failed' = 失败了但宿主没给原因，由 ModelSeat 换成词典里的兜底文案（team.failed）。
+       */
+      function agentTeamToggle(teams, sessionId, enabled) {
+        return Promise.resolve()
+          // 先排进微任务再调：teams.setEnabled 同步抛错也变成 rejection。
+          .then(() => teams.setEnabled(sessionId, enabled))
+          .then((response) => {
+            if (!response || response.ok !== false) return null;
+            const message = response.error ? response.error.message : undefined;
+            return typeof message === 'string' && message !== '' ? message : 'failed';
+          })
+          .catch((error) => {
+            const message = error ? error.message : undefined;
+            if (typeof message === 'string' && message !== '') return message;
+            return error === undefined || error === null ? 'failed' : String(error);
+          });
+      }
+
       function ModelSeat({ locked, available, seatFailed, directory, load, select, resolveText, t, lang, renderSlot, useProjection, onTeamToggle }) {
         // 目录解析失败时显式抛错 → 条目弃用 → 内置选择器接管（渲染 null 会把座位顶没）。
         if (seatFailed) throw new Error('model directory unavailable - yielding seat to the built-in picker');
@@ -2753,6 +2778,8 @@
         const teamMode = typeof useProjection === 'function' ? useProjection('agentTeam') : undefined;
         const teamEnabled = teamMode && typeof teamMode === 'object' ? teamMode.enabled === true : undefined;
         const [teamPending, setTeamPending] = useState(false);
+        // 在途闩：点击守卫不能只靠重渲染后的闭包——React 的提交排在微任务里，同一个任务里连点两下时闭包还没换。
+        const teamLock = useRef(false);
         const [open, setOpen] = useState(false);
         const [providerId, setProviderId] = useState(null);
         const [errorText, setErrorText] = useState(null);
@@ -3060,7 +3087,11 @@
                       : null,
                   )
                 : null,
-              teamEnabled !== undefined
+              // 团队协作开关：投影（agentTeam）和接线（onTeamToggle）都在才画。只看投影就画曾经是个真机 bug：
+              // 那时 onTeamToggle 根本没人传，点击处理直接调 undefined，同步抛错发生在 .finally 之前，
+              // teamPending 永远停在 true——开关从此点不动（「不管开还是关，一点就卡死」）。
+              // 点击直接切换（ZCode 的做法），不弹确认框。
+              teamEnabled !== undefined && typeof onTeamToggle === 'function'
                 ? h(
                     'div',
                     { className: 'dsc-teamrow' },
@@ -3074,11 +3105,23 @@
                       'aria-disabled': busy || teamPending ? 'true' : undefined,
                       'data-pending': teamPending ? 'true' : undefined,
                       onClick: () => {
-                        if (busy || teamPending) return;
+                        if (busy || teamLock.current) return;
+                        teamLock.current = true;
                         setTeamPending(true);
-                        Promise.resolve(onTeamToggle(!(teamEnabled === true))).then((failure) => {
-                          if (failure) showError(String(failure));
-                        }).finally(() => setTeamPending(false));
+                        Promise.resolve()
+                          // 先排进微任务再调：onTeamToggle 同步抛错也变成 rejection，.finally 才轮得到。
+                          .then(() => onTeamToggle(!(teamEnabled === true)))
+                          .then((failure) => {
+                            // 失败返回 → 原因常驻面板（'failed' = 宿主没给原因，走词典兜底）；成功只清错误。
+                            if (failure) showError(failure === 'failed' ? t('team.failed') : String(failure));
+                            else setErrorText(null);
+                          })
+                          .catch((error) => showError(error && error.message ? String(error.message) : t('team.failed')))
+                          // 同步抛错 / reject / 失败返回，三条路都必经这里：pending 一定复位，开关不会再卡死。
+                          .finally(() => {
+                            teamLock.current = false;
+                            setTeamPending(false);
+                          });
                       },
                     }, h('span', { className: 'dsc-switch-knob' })),
                   )
@@ -4129,11 +4172,6 @@
                 /* 目标不可用时静默：目录行保持可展开，再点一次即可 */
               }
             },
-            agentTeamsSetEnabled(targetSessionId, enabled) {
-              const teams = services.remote?.agentTeams;
-              if (!teams || typeof teams.setEnabled !== 'function') return { ok: false, error: { message: 'agentTeams service unavailable' } };
-              return teams.setEnabled(targetSessionId, enabled);
-            },
           };
 
           // jobs 是可选服务。dock 只注册一次：服务到位 / 撤离时只换 holder 里的值并发一次修订通知，
@@ -4175,6 +4213,24 @@
               return undefined;
             }
           });
+          // 团队协作开关专用的 remote.agentTeams：可选服务，单独 inject（官方 dsh-client-ui-agent-team 的 mount 同款：
+          // ctx.inject(['remote', 'remote.agentTeams'], …)）。不并进上面的 ctx.inject(['remote'])——那一支还管着
+          // 停止子会话，缺 remote.agentTeams 的宿主上不能跟着一起等；它不在时只是不画开关，模型座位其余照常。
+          // 服务到位时回调（重）跑、撤离 / 卸载时先跑它返回的 disposer：holder 里只留「切这一个会话」的函数，
+          // 再发一次修订通知让模型座位自己重渲染（开关随之出现 / 消失），不重挂座位。
+          const agentTeam = { toggle: undefined };
+          const agentTeamWatch = createRevisionSource();
+          ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
+            const teams = scope.remote?.agentTeams;
+            agentTeam.toggle = teams && typeof teams.setEnabled === 'function'
+              ? (sessionId, enabled) => agentTeamToggle(teams, sessionId, enabled)
+              : undefined;
+            agentTeamWatch.bump();
+            return () => {
+              agentTeam.toggle = undefined;
+              agentTeamWatch.bump();
+            };
+          });
           // 模型座位：modelDirectories 是可选服务。到位后接管 composer 自带的模型选择器
           // （同一份会话目录状态）；缺席的宿主上只是没有这一项，插件其余部分照常。
           ctx.inject(['modelDirectories'], (scope) => {
@@ -4215,7 +4271,19 @@
                   },
                   // 宿主的标准 props 里没有界面语言：按当前语言现取（语言可在运行中切换），
                   // 面板里的日期才会跟着界面语言走。
-                  (props) => h(ModelSeat, { ...props, lang: currentLang() }),
+                  // 团队开关走的是真实接线：remote.agentTeams 到位 / 撤离时这一层跟着重渲染（见上面的 agentTeam）。
+                  // 没拿到服务、或宿主没给 sessionId，就不传 onTeamToggle——ModelSeat 不画开关，
+                  // 而不是画一个点一下就卡死的（这个开关自加进来就没接过线）。
+                  (props) => {
+                    useSyncExternalStore(agentTeamWatch.subscribe, agentTeamWatch.getSnapshot);
+                    const toggle = agentTeam.toggle;
+                    const sessionId = props.sessionId;
+                    return h(ModelSeat, {
+                      ...props,
+                      lang: currentLang(),
+                      ...(toggle && sessionId !== undefined && sessionId !== null ? { onTeamToggle: (next) => toggle(sessionId, next) } : {}),
+                    });
+                  },
                 ),
               );
             } catch (error) {

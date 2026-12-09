@@ -3,7 +3,9 @@
 // 回归点：① Toast 的 effect 曾依赖每次渲染都换新的内联回调，流式期间 3 秒计时被反复重置；
 // ② 高速档渐变起点曾用 DSH 的 brand 变量（发黑），且非最高档仍是绿底；
 // ③ 提交期间整列原生 disabled 变灰并丢焦点；浮层定位经 React 状态再渲染，面板变高的那一帧底边脱开；
-//    浮层宽度钉住因为原地改 state 对象从未生效；锚点横向平移时浮层不跟随。
+//    浮层宽度钉住因为原地改 state 对象从未生效；锚点横向平移时浮层不跟随；
+// ④ 面板底部的团队协作开关（真实接线：apply → ctx.inject(['remote','remote.agentTeams']) → 座位 → ModelSeat）：
+//    onTeamToggle 曾经从来没人传，开关一点就同步抛错、pending 永不复位（一点就卡死）。
 'use strict';
 const { open, check, summary, sleep, finish } = require('./cdp.cjs');
 
@@ -185,8 +187,156 @@ const { motion } = require('./motion.cjs');
     await sleep(300);
     const plain = await sliderLook();
     check('regular model keeps its green fill below max (unchanged)', plain.base === GREEN && plain.highspeed === undefined && plain.opacity === '0', plain);
+
+    // ---- 团队协作开关：走真实接线（apply → ctx.inject(['remote', 'remote.agentTeams']) → 模型座位 → ModelSeat）----
+    // 回归点：开关曾经只看投影就画、onTeamToggle 却从来没人传——点击即同步抛错，teamPending 永远不复位
+    // （「不管智能体团队协作是开还是关，只要一点开关就卡死」）。测试台不再替座位塞空的 onTeamToggle：接线一断，
+    // 下面第一条（开关在）就现形。开关的状态读 agentTeam 投影；提交走 remote.agentTeams.setEnabled(当前会话, 开/关)。
+    const SW = '.dsc-popover .dsc-switch';
+    const teamSwitch = () => page.evaluate(`(() => {
+      const el = document.querySelector('${SW}');
+      const alert = document.querySelector('.dsc-popover .dsc-modelpop-error[role=alert]');
+      return {
+        drawn: Boolean(el),
+        checked: el ? el.getAttribute('aria-checked') : null,
+        disabled: el ? el.getAttribute('aria-disabled') : null,
+        pending: el ? el.getAttribute('data-pending') : null,
+        label: el ? el.getAttribute('aria-label') : null,
+        error: alert ? alert.textContent : null,
+        dialogs: document.querySelectorAll('[role=dialog]').length,
+        calls: window.__h.calls.team.slice(),
+      };
+    })()`);
+    const clickSwitch = () => page.evaluate(`(() => { const el = document.querySelector('${SW}'); if (!el) return false; el.click(); return true; })()`);
+    // 空闲态：画着、没有 data-pending、没有 aria-disabled。
+    const idle = (s) => s.drawn && s.pending === null && s.disabled === null;
+
+    await page.evaluate("window.__h.model({ provider: 'deepseek-official', model: 'glm-5.4', reasoningEffort: 'max' }); window.__h.mount('model')");
+    await sleep(150);
+    await page.evaluate("document.querySelector('#model .dsc-modeltrigger').focus(); document.querySelector('#model .dsc-modeltrigger').click()");
+    await sleep(350);
+    let s = await teamSwitch();
+    check('team switch is wired through apply (remote.agentTeams): drawn while the projection is off, idle', idle(s) && s.checked === 'false' && s.label === '启用智能体团队协作' && s.calls.length === 0, s);
+
+    // M1 投影是关、点一下：调用的是 (当前会话 id, true)；投影翻转后开关跟上。
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('click on the off switch calls remote.agentTeams.setEnabled(currentSession, true)', JSON.stringify(s.calls) === JSON.stringify([['s1', true]]) && idle(s) && s.checked === 'false', s);
+    await page.evaluate("window.__h.set({ agentTeam: { enabled: true } })");
+    await sleep(80);
+    s = await teamSwitch();
+    check('…once the projection flips: aria-checked="true", data-pending gone, no aria-disabled', idle(s) && s.checked === 'true', s);
+
+    // M2 再点一下：false。直接切换，不弹「确认关闭」的对话框。
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('click again calls setEnabled(s1, false) — a direct toggle, no confirmation dialog', JSON.stringify(s.calls.slice(-1)) === JSON.stringify([['s1', false]]) && s.dialogs === 1 && idle(s), s);
+    await page.evaluate("window.__h.set({ agentTeam: { enabled: false } })");
+    await sleep(80);
+
+    // M3 宿主失败返回（RemoteResult：{ ok:false, error }，不 reject）→ 原因常驻面板，pending 复位。
+    await page.evaluate("window.__h.team.respond({ result: { ok: false, error: { code: 'team/persistence', message: 'session log is not writable' } } })");
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('setEnabled → { ok:false, error.message }: the reason shows in the panel and pending is cleared', s.error === 'session log is not writable' && idle(s) && s.checked === 'false', s);
+
+    // M4 setEnabled reject → 同上。
+    await page.evaluate("window.__h.team.respond({ reject: new Error('connection closed') })");
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('setEnabled rejects: its message shows in the panel and pending is cleared', s.error === 'connection closed' && idle(s), s);
+
+    // M5 setEnabled 同步抛错——这次的 bug 就是它：点一下之后 pending 必须复位，开关还能再点。
+    await page.evaluate(`window.__h.team.respond({ throw: new TypeError("Cannot read properties of undefined (reading 'setEnabled')") })`);
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('setEnabled throws synchronously: pending is cleared and the reason shows (the original “click → frozen” bug)', idle(s) && s.error === "Cannot read properties of undefined (reading 'setEnabled')", s);
+    await clickSwitch();
+    await sleep(80);
+    const again = await teamSwitch();
+    check('…and the switch still answers the next click (setEnabled called again, still idle)', again.calls.length === s.calls.length + 1 && idle(again), again.calls);
+
+    // M6 失败但宿主没给原因 → 词典兜底（中 / 英）。
+    await page.evaluate("window.__h.team.respond({ result: { ok: false } })");
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('a failure without a reason falls back to the dictionary copy (zh)', s.error === '无法保存智能体团队协作设置，请重试' && idle(s), s);
+    await page.evaluate("window.__h.lang = 'en'");
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('en: the fallback copy and the switch label read English', s.error === 'Could not save the agent team setting. Try again.' && s.label === 'Enable agent team collaboration' && idle(s), s);
+    await page.evaluate("window.__h.lang = 'zh'; window.__h.team.respond(null)");
+
+    // M7 之后一次成功：错误清掉。
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('a later successful toggle clears the error', s.error === null && idle(s) && s.label === '启用智能体团队协作', s);
+
+    // M8 在途：点击后开关是 aria-disabled + data-pending="true"，这时再点不重复调用——同一个任务里连点三下也只调一次
+    // （守卫靠在途闩，不赌 React 什么时候提交：提交排在微任务里，闭包要等它跑完才换）。放行后复位。
+    await page.evaluate("window.__h.team.respond({ hold: true, then: { result: { ok: true } } })");
+    const before = (await teamSwitch()).calls.length;
+    await page.evaluate(`(() => { const el = document.querySelector('${SW}'); el.click(); el.click(); el.click(); })()`);
+    await sleep(80);
+    s = await teamSwitch();
+    check('while setEnabled is in flight: aria-disabled + data-pending="true"; three clicks in one task still call it once, with the value opposite to the projection', s.pending === 'true' && s.disabled === 'true' && s.calls.length === before + 1 && s.calls.slice(-1)[0][1] === (s.checked === 'true' ? false : true), s);
+    await clickSwitch();
+    await sleep(80);
+    s = await teamSwitch();
+    check('…another click while still in flight does not call setEnabled again', s.pending === 'true' && s.disabled === 'true' && s.calls.length === before + 1, s.calls.length);
+    await page.evaluate('window.__h.team.release()');
+    await sleep(80);
+    s = await teamSwitch();
+    check('…release → pending cleared, switch enabled again', idle(s), s);
+    await page.evaluate('window.__h.team.respond(null)');
+
+    // M9 服务撤离：接线清空 → 开关消失，面板不重挂、其余照常；服务回来 → 开关回来。
+    const withdrawn = await page.evaluate("(() => { window.__teamPanel = document.querySelector('.dsc-popover'); return window.__h.withdraw('remote.agentTeams'); })()");
+    await sleep(80);
+    s = await teamSwitch();
+    const panelKept = await page.evaluate("document.querySelector('.dsc-popover') === window.__teamPanel && Boolean(document.querySelector('.dsc-popover .dsc-slider'))");
+    check('remote.agentTeams withdrawn → the switch is not drawn; the same panel stays open, slider included', withdrawn === true && !s.drawn && panelKept, { withdrawn, drawn: s.drawn, panelKept });
+    await page.evaluate("window.__h.provide('remote.agentTeams')");
+    await sleep(80);
+    s = await teamSwitch();
+    check('…back → the switch is back in the same panel, idle', idle(s) && s.checked === 'false' && (await page.evaluate("document.querySelector('.dsc-popover') === window.__teamPanel")), s);
+
+    // M10 投影缺席 → 不画（原有行为不变）。
+    await page.evaluate('window.__h.set({ agentTeam: undefined })');
+    await sleep(80);
+    s = await teamSwitch();
+    check('no agentTeam projection → no switch (unchanged)', !s.drawn, s);
+    await page.evaluate("window.__h.set({ agentTeam: { enabled: false } })");
   } finally {
     await finish(page, 'model');
+  }
+  // M11 宿主上从一开始就没有 remote.agentTeams（#noteams）：投影在场也不画开关，模型面板照常；服务晚到 → 开关出现且是通的。
+  const bare = await open('noteams');
+  try {
+    await bare.evaluate("window.__h.mount('model')");
+    await sleep(100);
+    await bare.evaluate("document.querySelector('#model .dsc-modeltrigger').focus(); document.querySelector('#model .dsc-modeltrigger').click()");
+    await sleep(350);
+    const panel = await bare.evaluate("(() => ({ team: Boolean(document.querySelector('.dsc-popover .dsc-switch')), row: Boolean(document.querySelector('.dsc-popover .dsc-teamrow')), slider: Boolean(document.querySelector('.dsc-popover .dsc-slider')), rows: document.querySelectorAll('.dsc-popover [role=radio]').length }))()");
+    check('host without remote.agentTeams: no team switch even though the projection is there; the model panel works as usual', panel.team === false && panel.row === false && panel.slider === true && panel.rows === 2, panel);
+    await bare.evaluate("window.__h.provide('remote.agentTeams')");
+    await sleep(80);
+    const late = await bare.evaluate("(() => { const el = document.querySelector('.dsc-popover .dsc-switch'); return el ? { checked: el.getAttribute('aria-checked'), disabled: el.getAttribute('aria-disabled') } : null; })()");
+    check('…the service arriving later lights the switch in the open panel', late !== null && late.checked === 'false' && late.disabled === null, late);
+    await bare.evaluate("document.querySelector('.dsc-popover .dsc-switch').click()");
+    await sleep(80);
+    const first = await bare.evaluate('window.__h.calls.team');
+    check('…and it is live: a click reaches setEnabled(s1, true)', JSON.stringify(first) === JSON.stringify([['s1', true]]), first);
+  } finally {
+    await finish(bare, 'model without agentTeams');
   }
   process.exit(summary());
 })().catch((error) => {
