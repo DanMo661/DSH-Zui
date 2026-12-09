@@ -133,8 +133,9 @@ async function open(scenario, { cacheBust = true, scale = 1 } = {}) {
   const source = process.env.ZUI_CLIENT || path.join(HARNESS_DIR, '..', 'client.js');
   const client = 'file:///' + source.replace(/\\/g, '/') + (cacheBust ? '?v=' + Date.now() : '');
   await s('Page.addScriptToEvaluateOnNewDocument', { source: `window.__CLIENT_URL=${JSON.stringify(client)};` });
-  // hash = nojobs：harness 在插件加载时不提供 jobs 服务（测试服务晚到）。
-  await s('Page.navigate', { url: 'file:///' + HARNESS_DIR.replace(/\\/g, '/') + '/harness.html?t=' + Date.now() + (scenario === 'nojobs' ? '#nojobs' : '') });
+  // hash = nojobs：harness 在插件加载时不提供 jobs 服务（测试服务晚到）；noteams：不提供 remote.agentTeams。
+  const hash = { nojobs: '#nojobs', noteams: '#noteams' }[scenario] || '';
+  await s('Page.navigate', { url: 'file:///' + HARNESS_DIR.replace(/\\/g, '/') + '/harness.html?t=' + Date.now() + hash });
   const evaluate = async (expression) => {
     const result = await s('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (result.exceptionDetails) throw new Error('page error: ' + (result.exceptionDetails.exception?.description || result.exceptionDetails.text));
